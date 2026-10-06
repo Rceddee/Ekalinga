@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.History
@@ -35,8 +34,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -59,7 +56,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.capstone.ekalinga.data.model.FamilyMember
@@ -73,6 +69,9 @@ import com.capstone.ekalinga.ui.components.navigateToTab
 import com.capstone.ekalinga.ui.components.EkaligaHeader
 import com.capstone.ekalinga.ui.navigation.Screen
 import com.capstone.ekalinga.ui.theme.LightPrimary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun FamilyAccessScreen(
@@ -85,12 +84,14 @@ fun FamilyAccessScreen(
     val activityLogs by viewModel.activityLogs.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
+    val inviteCode by viewModel.inviteCode.collectAsState()
+    val inviteExpiresAtMillis by viewModel.inviteExpiresAtMillis.collectAsState()
+    val isCreatingInvite by viewModel.isCreatingInvite.collectAsState()
 
     val sosPermission by viewModel.sosAlertsPermission.collectAsState()
     val rxPermission by viewModel.prescriptionUpdatesPermission.collectAsState()
     val notesPermission by viewModel.personalNotesPermission.collectAsState()
-
-    var showInviteDialog by remember { mutableStateOf(false) }
+    val appointmentsPermission by viewModel.appointmentsPermission.collectAsState()
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
@@ -123,7 +124,7 @@ fun FamilyAccessScreen(
             // E-KALINGA Header
             EkaligaHeader(
                 title = "Family Access",
-                subtitle = "CAREGIVER PORTAL",
+                subtitle = "FAMILY CONNECTIONS",
                 userInitials = currentUser?.getInitials() ?: "EK",
                 unreadNotifications = unreadCount,
                 onProfileClick = { navController.navigate(Screen.Profile.route) },
@@ -153,7 +154,7 @@ fun FamilyAccessScreen(
                 // Info Subtitle Banner
                 item {
                     Text(
-                        text = "Authorized family caregivers can view your vital statistics, medication intake, and receive SOS alerts.",
+                        text = "Share selected health information with the family members you trust. You control what they can view.",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
                         color = Color(0xFF35463F),
@@ -162,10 +163,9 @@ fun FamilyAccessScreen(
                     )
                 }
 
-                // Senior Caregiver Link ID Card
+                // Short-lived, one-time family invite
                 item {
                     val clipboardManager = LocalClipboardManager.current
-                    val seniorId = currentUser?.id ?: ""
                     val seniorName = currentUser?.name?.ifBlank { "Senior Patient" } ?: "Senior Patient"
 
                     Card(
@@ -196,7 +196,7 @@ fun FamilyAccessScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column {
                                         Text(
-                                            text = "Caregiver Link ID",
+                                            text = "Secure Family Invite",
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color(0xFF172722)
@@ -210,54 +210,79 @@ fun FamilyAccessScreen(
                                     }
                                 }
 
-                                Button(
-                                    onClick = {
-                                        if (seniorId.isNotEmpty()) {
-                                            clipboardManager.setText(AnnotatedString(seniorId))
-                                            Toast.makeText(context, "Link ID copied!", Toast.LENGTH_SHORT).show()
-                                        }
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(34.dp)
-                                ) {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                }
                             }
 
                             Spacer(modifier = Modifier.height(14.dp))
 
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFFF5F7F4))
-                                    .border(1.dp, Color(0xFFE1E7E2), RoundedCornerShape(12.dp))
-                                    .padding(14.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = if (seniorId.isNotEmpty()) seniorId else "Loading ID...",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color(0xFF172722),
-                                    letterSpacing = 1.sp
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-
                             Text(
-                                text = "Share this secure code with your primary family caregiver. They must enter this ID in their app to begin monitoring your health status.",
+                                text = "Create a one-time code for a family member you approve. It expires after 15 minutes.",
                                 fontSize = 12.5.sp,
                                 color = Color(0xFF68766F),
                                 lineHeight = 16.sp,
                                 fontWeight = FontWeight.Medium
                             )
+
+                            Spacer(modifier = Modifier.height(14.dp))
+
+                            Button(
+                                onClick = { viewModel.createInvite() },
+                                enabled = !isCreatingInvite,
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    if (isCreatingInvite) "Creating Invite..." else "Create One-Time Invite",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+
+                            if (inviteCode.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFFF5F7F4))
+                                        .border(1.dp, Color(0xFFE1E7E2), RoundedCornerShape(12.dp))
+                                        .padding(14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = inviteCode,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = Color(0xFF172722),
+                                        letterSpacing = 2.sp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Expires ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(inviteExpiresAtMillis))}",
+                                        fontSize = 12.sp,
+                                        color = Color(0xFF68766F)
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            clipboardManager.setText(AnnotatedString(inviteCode))
+                                            Toast.makeText(context, "Invite code copied.", Toast.LENGTH_SHORT).show()
+                                        }
+                                    ) {
+                                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Copy", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -283,24 +308,13 @@ fun FamilyAccessScreen(
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Linked Caregivers",
+                                text = "Linked Family",
                                 fontSize = 17.5.sp,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFF172722)
                             )
                         }
 
-                        Button(
-                            onClick = { showInviteDialog = true },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                            modifier = Modifier.height(36.dp)
-                        ) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Invite", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
-                        }
                     }
                 }
 
@@ -331,13 +345,13 @@ fun FamilyAccessScreen(
                                 }
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Text(
-                                    text = "No Caregivers Linked Yet",
+                                    text = "No Family Members Linked Yet",
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFF172722)
                                 )
                                 Text(
-                                    text = "Tap '+ Invite' or share your Caregiver Link ID above with your family.",
+                                    text = "Create an invite above and share its code with a family member.",
                                     fontSize = 12.5.sp,
                                     color = Color(0xFF68766F),
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center,
@@ -413,6 +427,15 @@ fun FamilyAccessScreen(
                                 checked = notesPermission,
                                 onCheckedChange = { viewModel.togglePersonalNotes(it) }
                             )
+
+                            Spacer(modifier = Modifier.height(12.dp))
+
+                            PermissionSwitchRow(
+                                title = "Appointments",
+                                subtitle = "Allow family to view and add appointments",
+                                checked = appointmentsPermission,
+                                onCheckedChange = { viewModel.toggleAppointments(it) }
+                            )
                         }
                     }
                 }
@@ -449,16 +472,6 @@ fun FamilyAccessScreen(
             }
         }
 
-        // Invite Family Member Dialog
-        if (showInviteDialog) {
-            InviteFamilyMemberDialog(
-                onDismiss = { showInviteDialog = false },
-                onInvite = { name, rel, phone, access ->
-                    viewModel.inviteMember(name, rel, phone, access)
-                    showInviteDialog = false
-                }
-            )
-        }
     }
 }
 
@@ -472,8 +485,8 @@ fun LinkedFamilyMemberCard(
     if (showDeleteDialog) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Revoke Caregiver Access", fontWeight = FontWeight.Bold) },
-            text = { Text("Are you sure you want to remove ${member.name} from your linked family caregivers?") },
+            title = { Text("Remove Family Access", fontWeight = FontWeight.Bold) },
+            text = { Text("Are you sure you want to remove ${member.name} from your linked family members?") },
             confirmButton = {
                 TextButton(onClick = {
                     showDeleteDialog = false
@@ -534,7 +547,7 @@ fun LinkedFamilyMemberCard(
 
                 Column {
                     Text(
-                        text = "${member.name} (${member.relationship})",
+                        text = "${member.name} (Family)",
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF172722)
@@ -662,140 +675,6 @@ fun FamilyActivityLogItem(log: FamilyNotification) {
                 fontWeight = FontWeight.Medium,
                 color = Color(0xFF4E5D55)
             )
-        }
-    }
-}
-
-@Composable
-fun InviteFamilyMemberDialog(
-    onDismiss: () -> Unit,
-    onInvite: (String, String, String, String) -> Unit
-) {
-    var name by remember { mutableStateOf("") }
-    var relationship by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var accessLevel by remember { mutableStateOf("View Only") }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Text("Invite Family Member", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF172722))
-                Spacer(modifier = Modifier.height(14.dp))
-
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text("Full Name (e.g. Maria Santos)", color = Color(0xFF4E5D55)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF172722),
-                        unfocusedTextColor = Color(0xFF172722),
-                        focusedBorderColor = LightPrimary,
-                        unfocusedBorderColor = Color(0xFF94A3B8)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = relationship,
-                    onValueChange = { relationship = it },
-                    label = { Text("Relationship (e.g. Daughter)", color = Color(0xFF4E5D55)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF172722),
-                        unfocusedTextColor = Color(0xFF172722),
-                        focusedBorderColor = LightPrimary,
-                        unfocusedBorderColor = Color(0xFF94A3B8)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                OutlinedTextField(
-                    value = phone,
-                    onValueChange = { phone = it },
-                    label = { Text("Phone Number", color = Color(0xFF4E5D55)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF172722),
-                        unfocusedTextColor = Color(0xFF172722),
-                        focusedBorderColor = LightPrimary,
-                        unfocusedBorderColor = Color(0xFF94A3B8)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (accessLevel == "Full Access") Color(0xFF176653) else Color(0xFFE1E7E2))
-                            .clickable { accessLevel = "Full Access" }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "Full Access",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.5.sp,
-                            color = if (accessLevel == "Full Access") Color.White else Color(0xFF1E293B)
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (accessLevel == "View Only") Color(0xFF176653) else Color(0xFFE1E7E2))
-                            .clickable { accessLevel = "View Only" }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            "View Only",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 12.5.sp,
-                            color = if (accessLevel == "View Only") Color.White else Color(0xFF1E293B)
-                        )
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(20.dp))
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    Button(
-                        onClick = onDismiss,
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color(0xFF4E5D55))
-                    ) {
-                        Text("Cancel", fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Button(
-                        onClick = {
-                            if (name.isNotBlank()) {
-                                onInvite(name, relationship, phone, accessLevel)
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = LightPrimary),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Send Invite", fontWeight = FontWeight.ExtraBold)
-                    }
-                }
-            }
         }
     }
 }

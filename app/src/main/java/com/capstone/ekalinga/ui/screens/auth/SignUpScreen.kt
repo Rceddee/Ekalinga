@@ -77,7 +77,6 @@ fun SignUpScreen(
     val password by viewModel.password.collectAsState()
     val name by viewModel.name.collectAsState()
     val role by viewModel.role.collectAsState()
-    val linkedSeniorId by viewModel.linkedSeniorId.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val errorMessage by viewModel.errorMessage.collectAsState()
 
@@ -165,7 +164,7 @@ fun SignUpScreen(
                 color = Color.White
             )
             Text(
-                text = "Create a senior or caregiver account",
+                text = "Create a Senior or Family account",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xFFB2DFDB)
@@ -278,7 +277,7 @@ fun SignUpScreen(
                             }
                         }
 
-                        // Family Caregiver Card
+                        // Family account card
                         val isFamily = role == "FAMILY"
                         Card(
                             shape = RoundedCornerShape(12.dp),
@@ -333,7 +332,7 @@ fun SignUpScreen(
                                     color = if (isFamily) Color(0xFF004D40) else Color(0xFF1E293B)
                                 )
                                 Text(
-                                    text = "Caregiver Portal",
+                                    text = "Family Portal",
                                     fontSize = 12.sp,
                                     color = if (isFamily) Color(0xFF176653) else Color(0xFF68766F)
                                 )
@@ -478,40 +477,6 @@ fun SignUpScreen(
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
-
-                    if (role == "FAMILY") {
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Text(
-                            text = "Senior Citizen Link ID (Optional)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF35463F)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        OutlinedTextField(
-                            value = linkedSeniorId,
-                            onValueChange = { viewModel.onLinkedSeniorIdChanged(it) },
-                            placeholder = { Text("Leave blank to link later", color = Color(0xFF94A3B8)) },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(
-                                onDone = {
-                                    focusManager.clearFocus()
-                                    viewModel.signUp()
-                                }
-                            ),
-                            shape = RoundedCornerShape(16.dp),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = Color(0xFF176653),
-                                unfocusedBorderColor = Color(0xFFE1E7E2),
-                                focusedContainerColor = Color(0xFFF5F7F4),
-                                unfocusedContainerColor = Color(0xFFF5F7F4),
-                                focusedTextColor = Color(0xFF172722),
-                                unfocusedTextColor = Color(0xFF172722)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
 
                     Spacer(modifier = Modifier.height(28.dp))
 

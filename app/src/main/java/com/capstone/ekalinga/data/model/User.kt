@@ -10,7 +10,9 @@ data class User(
     val weight: Double = 0.0,
     val photoUrl: String = "",
     val role: String = "SENIOR", // "SENIOR" or "FAMILY"
-    val linkedSeniorId: String = "" // Used if role is "FAMILY" to link to a senior user
+    val linkedSeniorId: String = "", // Used if role is "FAMILY" to link to a senior user
+    val linkedSeniorName: String = "",
+    val linkedSeniorPhotoUrl: String = ""
 ) {
     fun getInitials(): String {
         val displayName = name.ifBlank { email.substringBefore("@") }.trim()

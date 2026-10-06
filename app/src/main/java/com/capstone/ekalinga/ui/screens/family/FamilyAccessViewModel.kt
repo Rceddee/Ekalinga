@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -36,12 +37,22 @@ class FamilyAccessViewModel @Inject constructor(
     val sosAlertsPermission = MutableStateFlow(true)
     val prescriptionUpdatesPermission = MutableStateFlow(true)
     val personalNotesPermission = MutableStateFlow(false)
+    val appointmentsPermission = MutableStateFlow(false)
 
     private val _unreadNotificationsCount = MutableStateFlow(0)
     val unreadNotificationsCount: StateFlow<Int> = _unreadNotificationsCount.asStateFlow()
 
     private val _events = MutableSharedFlow<FamilyAccessEvent>()
     val events = _events.asSharedFlow()
+
+    private val _inviteCode = MutableStateFlow("")
+    val inviteCode: StateFlow<String> = _inviteCode.asStateFlow()
+
+    private val _inviteExpiresAtMillis = MutableStateFlow(0L)
+    val inviteExpiresAtMillis: StateFlow<Long> = _inviteExpiresAtMillis.asStateFlow()
+
+    private val _isCreatingInvite = MutableStateFlow(false)
+    val isCreatingInvite: StateFlow<Boolean> = _isCreatingInvite.asStateFlow()
 
     private var dataJob: kotlinx.coroutines.Job? = null
     private var permissionOwnerId: String? = null
@@ -59,6 +70,7 @@ class FamilyAccessViewModel @Inject constructor(
                     sosAlertsPermission.value = true
                     prescriptionUpdatesPermission.value = true
                     personalNotesPermission.value = false
+                    appointmentsPermission.value = false
                 }
                 loadDataFor(uid)
                 
@@ -83,7 +95,7 @@ class FamilyAccessViewModel @Inject constructor(
                         Log.e("FamilyAccessVM", "Failed to sync family members for $uid", it)
                         _events.emit(
                             FamilyAccessEvent.Error(
-                                "Could not refresh caregiver access. Check your connection and try again."
+                                "Could not refresh Family access. Check your connection and try again."
                             )
                         )
                     }
@@ -91,12 +103,13 @@ class FamilyAccessViewModel @Inject constructor(
             
             launch {
                 familyController.getFamilyMembers(uid).collectLatest {
-                    Log.d("FamilyAccessVM", "Loaded ${it.size} caregivers from Room")
+                    Log.d("FamilyAccessVM", "Loaded ${it.size} family members from Room")
                     _familyMembers.value = it
                     it.firstOrNull()?.let { member ->
                         sosAlertsPermission.value = member.canAccessSOS
                         prescriptionUpdatesPermission.value = member.canAccessPrescriptions
                         personalNotesPermission.value = member.canAccessMessages
+                        appointmentsPermission.value = member.canAccessAppointments
                     }
                 }
             }
@@ -105,12 +118,62 @@ class FamilyAccessViewModel @Inject constructor(
                     _activityLogs.value = it
                 }
             }
+            launch {
+                familyController.observeFamilyNotificationUpdates(uid)
+                    .catch { failure ->
+                        if (failure is kotlinx.coroutines.CancellationException) throw failure
+                        Log.e("FamilyAccessVM", "Failed to observe Family activity for $uid", failure)
+                        _events.emit(
+                            FamilyAccessEvent.Error(
+                                "Could not refresh Family activity. Check your connection and try again."
+                            )
+                        )
+                    }
+                    .collectLatest { }
+            }
         }
     }
 
     fun refreshData() {
         val uid = familyController.currentUserId ?: currentUser.value?.id ?: return
         loadDataFor(uid)
+    }
+
+    fun createInvite() {
+        if (currentUser.value?.role != "SENIOR") {
+            viewModelScope.launch {
+                _events.emit(FamilyAccessEvent.Error("Only a senior account can create a family invite."))
+            }
+            return
+        }
+        if (_isCreatingInvite.value) return
+        viewModelScope.launch {
+            _isCreatingInvite.value = true
+            _inviteCode.value = ""
+            _inviteExpiresAtMillis.value = 0L
+            try {
+                familyController.createFamilyInvite(
+                    canAccessSOS = sosAlertsPermission.value,
+                    canAccessPrescriptions = prescriptionUpdatesPermission.value,
+                    canAccessMessages = personalNotesPermission.value,
+                    canAccessAppointments = appointmentsPermission.value
+                )
+                    .onSuccess { invite ->
+                        _inviteCode.value = invite.code
+                        _inviteExpiresAtMillis.value = invite.expiresAtMillis
+                    }
+                    .onFailure { error ->
+                        Log.e("FamilyAccessVM", "Failed to create family invite", error)
+                        _events.emit(
+                            FamilyAccessEvent.Error(
+                                error.message ?: "Could not create a secure invite. Check your connection and try again."
+                            )
+                        )
+                    }
+            } finally {
+                _isCreatingInvite.value = false
+            }
+        }
     }
 
     fun toggleSosAlerts(enabled: Boolean) {
@@ -128,6 +191,11 @@ class FamilyAccessViewModel @Inject constructor(
         persistPermissions()
     }
 
+    fun toggleAppointments(enabled: Boolean) {
+        appointmentsPermission.value = enabled
+        persistPermissions()
+    }
+
     private fun persistPermissions() {
         val members = _familyMembers.value
         if (members.isEmpty()) return
@@ -137,7 +205,8 @@ class FamilyAccessViewModel @Inject constructor(
                     member.copy(
                         canAccessSOS = sosAlertsPermission.value,
                         canAccessPrescriptions = prescriptionUpdatesPermission.value,
-                        canAccessMessages = personalNotesPermission.value
+                        canAccessMessages = personalNotesPermission.value,
+                        canAccessAppointments = appointmentsPermission.value
                     )
                 )
                 if (result.isFailure) {
@@ -152,52 +221,14 @@ class FamilyAccessViewModel @Inject constructor(
         }
     }
 
-    fun inviteMember(name: String, relationship: String, phone: String, accessLevel: String) {
-        val uid = familyController.currentUserId ?: currentUser.value?.id
-        if (uid == null) {
-            viewModelScope.launch {
-                _events.emit(FamilyAccessEvent.Error("Sign in again before adding a caregiver."))
-            }
-            return
-        }
-        if (name.isBlank()) {
-            viewModelScope.launch {
-                _events.emit(FamilyAccessEvent.Error("Enter the caregiver's name."))
-            }
-            return
-        }
-        val initials = name.split(" ").mapNotNull { it.firstOrNull()?.uppercaseChar()?.toString() }.take(2).joinToString("")
-        val member = FamilyMember(
-            id = "fam_${System.currentTimeMillis()}",
-            seniorUserId = uid,
-            name = name,
-            relationship = relationship,
-            phoneNumber = phone,
-            accessLevel = accessLevel,
-            avatarInitials = initials,
-            lastActive = "Active: Just now",
-            canAccessSOS = sosAlertsPermission.value,
-            canAccessPrescriptions = prescriptionUpdatesPermission.value,
-            canAccessMessages = personalNotesPermission.value
-        )
-        viewModelScope.launch {
-            familyController.addFamilyMember(member)
-                .onSuccess { _events.emit(FamilyAccessEvent.Success("Caregiver added.")) }
-                .onFailure {
-                    Log.e("FamilyAccessVM", "Failed to add caregiver", it)
-                    _events.emit(FamilyAccessEvent.Error("Could not add the caregiver. Check your connection and try again."))
-                }
-        }
-    }
-
     fun removeFamilyMember(id: String) {
         val uid = familyController.currentUserId ?: currentUser.value?.id ?: return
         viewModelScope.launch {
             familyController.deleteFamilyMember(id, uid)
-                .onSuccess { _events.emit(FamilyAccessEvent.Success("Caregiver access removed.")) }
+                .onSuccess { _events.emit(FamilyAccessEvent.Success("Family access removed.")) }
                 .onFailure {
-                    Log.e("FamilyAccessVM", "Failed to remove caregiver $id", it)
-                    _events.emit(FamilyAccessEvent.Error("Could not remove caregiver access. Check your connection and try again."))
+                    Log.e("FamilyAccessVM", "Failed to remove family member $id", it)
+                    _events.emit(FamilyAccessEvent.Error("Could not remove Family access. Check your connection and try again."))
                 }
         }
     }

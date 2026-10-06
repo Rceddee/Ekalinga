@@ -105,8 +105,7 @@ class AuthRepository @Inject constructor(
         email: String,
         password: String,
         name: String,
-        role: String = "SENIOR",
-        linkedSeniorId: String = ""
+        role: String = "SENIOR"
     ): Result<User> {
         return try {
             Log.d("AuthRepo", "Attempting sign up for: $email ($role)")
@@ -117,8 +116,7 @@ class AuthRepository @Inject constructor(
                 id = firebaseUser.uid,
                 email = email,
                 name = name,
-                role = role,
-                linkedSeniorId = linkedSeniorId
+                role = role
             )
             
             Log.d("AuthRepo", "User created in Auth, saving profile to Firestore...")
@@ -154,28 +152,45 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun getUserProfile(userId: String): User? {
+        return getUserProfileResult(userId).getOrNull()
+    }
+
+    suspend fun getUserProfileResult(userId: String): Result<User?> {
         return try {
             android.util.Log.d("AuthRepo", "Fetching profile for UID: $userId")
             val snapshot = firestore.collection("users").document(userId).get().await()
             if (!snapshot.exists()) {
                 Log.w("AuthRepo", "Profile not found in Firestore for UID: $userId")
-                return null
+                return Result.success(null)
             }
-            snapshot.toObject(User::class.java).also {
-                Log.d("AuthRepo", "Profile loaded: ${it?.name}")
-            }
+            val profile = snapshot.toObject(User::class.java)
+            Log.d("AuthRepo", "Profile loaded: ${profile?.name}")
+            Result.success(profile)
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e("AuthRepo", "Error getting user profile: ${e.message}", e)
-            null
+            Result.failure(e)
         }
     }
 
     suspend fun saveUserProfile(user: User): Result<Unit> {
         return try {
             android.util.Log.d("AuthRepo", "Saving profile for UID: ${user.id} to collection 'users'")
-            firestore.collection("users").document(user.id).set(user).await()
-            _currentUserProfile.value = user
+            val reference = firestore.collection("users").document(user.id)
+            val existingSnapshot = reference.get().await()
+            val serverManagedFields = existingSnapshot.toObject(User::class.java)
+            val profileToSave = if (serverManagedFields == null) {
+                user
+            } else {
+                user.copy(
+                    role = serverManagedFields.role,
+                    linkedSeniorId = serverManagedFields.linkedSeniorId,
+                    linkedSeniorName = serverManagedFields.linkedSeniorName,
+                    linkedSeniorPhotoUrl = serverManagedFields.linkedSeniorPhotoUrl
+                )
+            }
+            reference.set(profileToSave).await()
+            _currentUserProfile.value = profileToSave
             android.util.Log.d("AuthRepo", "Profile saved successfully")
             Result.success(Unit)
         } catch (e: Exception) {
@@ -185,44 +200,4 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    suspend fun updateLinkedSeniorId(userId: String, linkedSeniorId: String): Result<Unit> {
-        return try {
-            firestore.collection("users")
-                .document(userId)
-                .update("linkedSeniorId", linkedSeniorId)
-                .await()
-            if (_currentUserProfile.value?.id == userId) {
-                _currentUserProfile.value = _currentUserProfile.value?.copy(
-                    linkedSeniorId = linkedSeniorId
-                )
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e("AuthRepo", "Failed to update linked senior for user $userId", e)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun clearLinkedSeniorIfMatches(userId: String, seniorId: String): Result<Unit> {
-        return try {
-            val userReference = firestore.collection("users").document(userId)
-            firestore.runTransaction { transaction ->
-                val snapshot = transaction.get(userReference)
-                if (snapshot.getString("linkedSeniorId") == seniorId) {
-                    transaction.update(userReference, "linkedSeniorId", "")
-                }
-            }.await()
-            if (_currentUserProfile.value?.id == userId &&
-                _currentUserProfile.value?.linkedSeniorId == seniorId
-            ) {
-                _currentUserProfile.value = _currentUserProfile.value?.copy(linkedSeniorId = "")
-            }
-            Result.success(Unit)
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e("AuthRepo", "Failed to revoke linked senior for user $userId", e)
-            Result.failure(e)
-        }
-    }
 }

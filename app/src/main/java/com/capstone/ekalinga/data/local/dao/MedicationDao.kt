@@ -16,6 +16,9 @@ interface MedicationDao {
     @Query("SELECT * FROM medications WHERE id = :id LIMIT 1")
     suspend fun getMedicationById(id: String): Medication?
 
+    @Query("SELECT * FROM medications WHERE userId = :userId")
+    suspend fun getMedicationsSnapshotForUser(userId: String): List<Medication>
+
     @Query("SELECT * FROM medications WHERE userId = :userId AND isSynced = 0")
     suspend fun getUnsyncedMedicationsForUser(userId: String): List<Medication>
 

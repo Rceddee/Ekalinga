@@ -6,7 +6,9 @@ import com.capstone.ekalinga.controller.ProfileController
 import com.capstone.ekalinga.data.model.User
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -40,6 +42,9 @@ class ProfileViewModel @Inject constructor(
 
     private val _isSaving = MutableStateFlow(false)
     val isSaving: StateFlow<Boolean> = _isSaving.asStateFlow()
+
+    private val _events = MutableSharedFlow<ProfileEvent>()
+    val events = _events.asSharedFlow()
 
     init {
         viewModelScope.launch {
@@ -77,20 +82,40 @@ class ProfileViewModel @Inject constructor(
 
         viewModelScope.launch {
             _isSaving.value = true
-            profileController.saveProfile(
-                currentUser = current,
-                name = _editName.value,
-                dob = _editDob.value,
-                bloodType = _editBloodType.value,
-                height = _editHeight.value,
-                weight = _editWeight.value
-            )
-            _isEditing.value = false
-            _isSaving.value = false
+            try {
+                profileController.saveProfile(
+                    currentUser = current,
+                    name = _editName.value,
+                    dob = _editDob.value,
+                    bloodType = _editBloodType.value,
+                    height = _editHeight.value,
+                    weight = _editWeight.value
+                ).onSuccess {
+                    _isEditing.value = false
+                    _events.emit(ProfileEvent.SaveSuccess)
+                }.onFailure { error ->
+                    _events.emit(
+                        ProfileEvent.SaveFailure(error.message ?: "Profile could not be saved.")
+                    )
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                _events.emit(
+                    ProfileEvent.SaveFailure(error.message ?: "Profile could not be saved.")
+                )
+            } finally {
+                _isSaving.value = false
+            }
         }
     }
 
     fun signOut() {
         profileController.signOut()
     }
+}
+
+sealed class ProfileEvent {
+    object SaveSuccess : ProfileEvent()
+    data class SaveFailure(val message: String) : ProfileEvent()
 }

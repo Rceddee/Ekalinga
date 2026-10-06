@@ -27,6 +27,9 @@ class EmergencyRepository @Inject constructor(
         isPrimary: Boolean = false,
         avatarInitials: String = ""
     ): Result<EmergencyContact> {
+        if (userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("A signed-in user is required to save an emergency contact."))
+        }
         val initials = if (avatarInitials.isNotEmpty()) avatarInitials else {
             name.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("")
         }
@@ -40,8 +43,13 @@ class EmergencyRepository @Inject constructor(
             avatarInitials = initials
         )
 
-        // Save locally
-        emergencyContactDao.insertContact(contact)
+        try {
+            emergencyContactDao.insertContact(contact)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            android.util.Log.e("EmergencyRepo", "Failed to save contact locally for user $userId", e)
+            return Result.failure(e)
+        }
 
         // Sync with Firestore
         return try {

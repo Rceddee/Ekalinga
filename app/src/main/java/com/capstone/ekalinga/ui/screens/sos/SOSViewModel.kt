@@ -124,7 +124,11 @@ class SOSViewModel @Inject constructor(
     fun onPrimaryChanged(value: Boolean) { _isPrimary.value = value }
 
     fun addContact() {
-        val uid = sosController.currentUserId ?: currentUser.value?.id ?: "senior_user"
+        val uid = sosController.currentUserId ?: currentUser.value?.id
+        if (uid.isNullOrBlank()) {
+            _sosStatus.value = "Sign in again before adding an emergency contact."
+            return
+        }
         val nameTrimmed = _name.value.trim()
         val phoneTrimmed = _phoneNumber.value.trim()
         if (nameTrimmed.isEmpty() || phoneTrimmed.isEmpty()) {
@@ -149,14 +153,18 @@ class SOSViewModel @Inject constructor(
                 if (_sosStatus.value == "Contact added successfully!") {
                     _sosStatus.value = null
                 }
+            }.onFailure { error ->
+                _sosStatus.value = error.message ?: "Emergency contact could not be saved."
             }
         }
     }
 
     fun deleteContact(id: String) {
-        val uid = sosController.currentUserId ?: currentUser.value?.id ?: "senior_user"
+        val uid = sosController.currentUserId ?: currentUser.value?.id ?: return
         viewModelScope.launch {
-            sosController.deleteContact(uid, id)
+            sosController.deleteContact(uid, id).onFailure { error ->
+                _sosStatus.value = error.message ?: "Emergency contact could not be deleted."
+            }
         }
     }
 
@@ -211,7 +219,7 @@ class SOSViewModel @Inject constructor(
 
     fun onSmsComposerUnavailable() {
         _isSendingSOS.value = false
-        _sosStatus.value = "Couldn't open an SMS app. Call local emergency services and contact your caregiver directly."
+        _sosStatus.value = "Couldn't open an SMS app. Call local emergency services and contact your family directly."
     }
 }
 

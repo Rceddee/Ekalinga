@@ -37,9 +37,9 @@ val MedicalSubtext = Color(0xFF68766F)
 val MedicalBorder = Color(0xFFE1E7E2)
 
 // Light Theme Colors
-val LightPrimary = Color(0xFF176653)
+val LightPrimary = Color(0xFF155F4D)
 val LightOnPrimary = Color(0xFFFFFFFF)
-val LightPrimaryContainer = Color(0xFFE7F1EB)
+val LightPrimaryContainer = Color(0xFFE6F2EC)
 val LightOnPrimaryContainer = Color(0xFF123D34)
 
 val LightSecondary = Color(0xFFB66B35)
@@ -52,12 +52,12 @@ val LightOnTertiary = Color(0xFFFFFFFF)
 val LightTertiaryContainer = Color(0xFFEAF2F5)
 val LightOnTertiaryContainer = Color(0xFF203E4B)
 
-val LightBackground = Color(0xFFF5F7F4)
+val LightBackground = Color(0xFFF4F7F4)
 val LightOnBackground = Color(0xFF172722)
 
 val LightSurface = Color(0xFFFFFFFF)
 val LightOnSurface = Color(0xFF172722)
-val LightSurfaceVariant = Color(0xFFEDF1ED)
+val LightSurfaceVariant = Color(0xFFEBF1EC)
 val LightOnSurfaceVariant = Color(0xFF4E5D55)
 
 val LightError = Color(0xFFB73E4B)
@@ -138,4 +138,3 @@ object SeniorStatusColors {
     val NeutralText = Color(0xFF4E5D55)
     val NeutralBorder = Color(0xFFE1E7E2)
 }
-

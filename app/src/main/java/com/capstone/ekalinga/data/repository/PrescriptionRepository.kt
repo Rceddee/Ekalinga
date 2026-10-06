@@ -32,6 +32,9 @@ class PrescriptionRepository @Inject constructor(
         instructions: String = "",
         rawOcrText: String = ""
     ): Result<Prescription> {
+        if (userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("A signed-in user is required to save a prescription."))
+        }
         val prescription = Prescription(
             id = UUID.randomUUID().toString(),
             userId = userId,
@@ -48,8 +51,13 @@ class PrescriptionRepository @Inject constructor(
             isSynced = false
         )
 
-        // Save locally
-        prescriptionDao.insertPrescription(prescription)
+        try {
+            prescriptionDao.insertPrescription(prescription)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e("PrescriptionRepo", "Failed to save prescription locally for user $userId", e)
+            return Result.failure(e)
+        }
 
         // Sync remote
         return try {

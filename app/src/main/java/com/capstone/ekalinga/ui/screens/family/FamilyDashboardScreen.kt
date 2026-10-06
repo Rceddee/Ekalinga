@@ -1,5 +1,11 @@
 package com.capstone.ekalinga.ui.screens.family
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +40,8 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Bloodtype
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Opacity
 import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material.icons.filled.UploadFile
@@ -47,6 +55,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -58,6 +67,9 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +83,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.capstone.ekalinga.ui.components.EkaligaHeader
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import com.capstone.ekalinga.ui.navigation.Screen
 import com.capstone.ekalinga.ui.theme.LightPrimary
 import java.text.SimpleDateFormat
@@ -87,18 +100,31 @@ fun FamilyDashboardScreen(
     val seniorUser by viewModel.seniorUser.collectAsState()
     val records by viewModel.records.collectAsState()
     val medications by viewModel.medications.collectAsState()
+    val takenDoseIds by viewModel.takenDoseIds.collectAsState()
     val appointments by viewModel.appointments.collectAsState()
     val canAccessPrescriptions by viewModel.canAccessPrescriptions.collectAsState()
     val canAccessHealthRecords by viewModel.canAccessHealthRecords.collectAsState()
+    val canAccessAppointments by viewModel.canAccessAppointments.collectAsState()
     val linkInputId by viewModel.linkInputId.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
 
     val currentUser by viewModel.currentUser.collectAsState()
+    val now = System.currentTimeMillis()
+    val todayMedications = medications.filter {
+        MedicationDoseRepository.isScheduledToday(it.frequency, now) &&
+            now in it.startDate..it.endDate
+    }
+    val totalDosesToday = todayMedications.sumOf { it.timesList.size }
+    val takenDosesToday = todayMedications.sumOf { viewModel.takenDoseCount(it, takenDoseIds) }
+    val upcomingAppointments = appointments.filter {
+        it.status == "UPCOMING" && it.dateTime >= now
+    }
+    val upcomingAppointmentCount = upcomingAppointments.size
 
     Scaffold(
-        containerColor = Color(0xFFF5F7F4)
+        containerColor = MaterialTheme.colorScheme.background
     ) { paddingValues ->
         Box(
             modifier = modifier
@@ -108,8 +134,8 @@ fun FamilyDashboardScreen(
             Column(modifier = Modifier.fillMaxSize()) {
                 // 1. Premium E-KALINGA Header
                 EkaligaHeader(
-                    title = "Family Support",
-                    subtitle = "CAREGIVER PORTAL",
+                    title = "Family Health",
+                    subtitle = "FAMILY CONNECTIONS",
                     userInitials = currentUser?.getInitials() ?: "FM",
                     unreadNotifications = unreadCount,
                     onProfileClick = { navController.navigate(Screen.Profile.route) },
@@ -128,152 +154,230 @@ fun FamilyDashboardScreen(
                     }
                 )
 
-                if (isLoading) {
+                if (isLoading && seniorUser == null) {
                     Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = LightPrimary)
                     }
                 } else if (seniorUser == null) {
-                    // Link Senior Citizen View (Existing logic, improved styling)
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(24.dp)
+                            .padding(horizontal = 24.dp, vertical = 20.dp)
                             .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.Center,
+                        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Person,
-                            contentDescription = null,
-                            tint = LightPrimary,
-                            modifier = Modifier.size(72.dp)
-                        )
-                        Spacer(modifier = Modifier.height(20.dp))
-                        Text(
-                            text = "Link Senior Citizen Profile",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.Black
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Enter the User ID of the Senior Citizen you wish to support. This allows you to monitor their health records, medications, and appointments.",
-                            fontSize = 14.sp,
-                            color = Color.Gray,
-                            textAlign = TextAlign.Center
-                        )
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        OutlinedTextField(
-                            value = linkInputId,
-                            onValueChange = { viewModel.onLinkInputChanged(it) },
-                            label = { Text("Senior Citizen's ID") },
-                            singleLine = true,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = LightPrimary,
-                                focusedLabelColor = LightPrimary
-                            ),
+                        Card(
+                            shape = RoundedCornerShape(28.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                             modifier = Modifier.fillMaxWidth()
-                        )
-
-                        error?.let {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(text = it, color = Color.Red, fontSize = 13.sp)
-                        }
-
-                        Spacer(modifier = Modifier.height(24.dp))
-
-                        Button(
-                            onClick = { viewModel.linkSenior() },
-                            colors = ButtonDefaults.buttonColors(containerColor = LightPrimary),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
                         ) {
-                            Text("Link Profile", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Column(
+                                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(64.dp).clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primaryContainer),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Person,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(30.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(18.dp))
+                                Text(
+                                    text = "Stay connected with family",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Enter the one-time invite code shared with you to securely view the health details your family member has chosen to share.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(22.dp))
+                                OutlinedTextField(
+                                    value = linkInputId,
+                                    onValueChange = { viewModel.onLinkInputChanged(it) },
+                                    label = { Text("Invite code") },
+                                    placeholder = { Text("Enter your 10-character code") },
+                                    supportingText = { Text("Invite codes expire after 15 minutes and can be used once.") },
+                                    singleLine = true,
+                                    shape = RoundedCornerShape(16.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = LightPrimary,
+                                        focusedLabelColor = LightPrimary
+                                    ),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                error?.let {
+                                    Text(
+                                        text = it,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.height(18.dp))
+                                Button(
+                                    onClick = { viewModel.linkSenior() },
+                                    enabled = linkInputId.isNotBlank(),
+                                    colors = ButtonDefaults.buttonColors(containerColor = LightPrimary),
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                                ) {
+                                    Text("Connect to family", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                }
+                            }
                         }
                     }
                 } else {
-                    // Monitor Linked Senior Dashboard
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 20.dp)
+                            .padding(horizontal = 18.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
+                        if (isLoading) {
+                            androidx.compose.material3.LinearProgressIndicator(
+                                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.primaryContainer
+                            )
+                        }
+                        error?.let {
+                            FamilyMessageCard(
+                                message = it,
+                                icon = Icons.Default.Info,
+                                accent = MaterialTheme.colorScheme.error,
+                                background = MaterialTheme.colorScheme.errorContainer
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                        }
 
-                        // Senior Profile Hero Card (Seamless with Senior Home Screen)
-                        val seniorName = seniorUser?.name ?: "Senior Citizen"
+                        val seniorName = seniorUser?.name?.ifBlank { "Family member" } ?: "Family member"
                         Surface(
-                            shape = RoundedCornerShape(24.dp),
-                            color = Color.White,
-                            shadowElevation = 4.dp,
+                            shape = RoundedCornerShape(28.dp),
+                            color = Color.Transparent,
+                            shadowElevation = 5.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(28.dp))
                                     .background(
                                         Brush.linearGradient(
-                                            colors = listOf(Color(0xFF004D40), Color(0xFF00695C))
+                                            colors = listOf(Color(0xFF104D40), Color(0xFF147560))
                                         )
                                     )
-                                    .padding(20.dp)
+                                    .padding(horizontal = 20.dp, vertical = 22.dp)
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(56.dp)
+                                            .size(60.dp)
                                             .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.2f))
-                                            .border(1.5.dp, Color.White.copy(alpha = 0.4f), CircleShape),
+                                            .background(Color.White.copy(alpha = 0.16f))
+                                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
                                             text = seniorUser?.getInitials() ?: "SC",
                                             color = Color.White,
-                                            fontWeight = FontWeight.Black,
-                                            fontSize = 18.sp
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 19.sp
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(16.dp))
-                                    Column {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "SHARED WITH YOU",
+                                            fontSize = 10.sp,
+                                            letterSpacing = 1.1.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = Color.White.copy(alpha = 0.76f)
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         Text(
                                             text = seniorName,
-                                            fontSize = 20.sp,
+                                            fontSize = 21.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             color = Color.White
                                         )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF2DD4BF)))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Monitoring Active • ${seniorUser?.bloodType?.ifEmpty { "No Blood Type" } ?: "No Blood Type"}",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color.White.copy(alpha = 0.8f)
-                                            )
-                                        }
+                                        Text(
+                                            text = "Health profile",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color.White.copy(alpha = 0.82f)
+                                        )
                                     }
                                 }
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(24.dp))
+                        Spacer(modifier = Modifier.height(22.dp))
+                        Text(
+                            text = "TODAY AT A GLANCE",
+                            fontSize = 11.sp,
+                            letterSpacing = 1.1.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 4.dp, bottom = 10.dp)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FamilySummaryCard(
+                                modifier = Modifier.weight(1f),
+                                value = if (canAccessPrescriptions) "$takenDosesToday/$totalDosesToday" else "—",
+                                label = "Doses taken",
+                                icon = Icons.Default.Medication,
+                                accent = Color(0xFF176653),
+                                tint = Color(0xFFE7F1EB)
+                            )
+                            FamilySummaryCard(
+                                modifier = Modifier.weight(1f),
+                                value = if (canAccessAppointments) upcomingAppointmentCount.toString() else "—",
+                                label = "Upcoming visits",
+                                icon = Icons.Default.CalendarMonth,
+                                accent = Color(0xFF9A641C),
+                                tint = Color(0xFFFAF0E7)
+                            )
+                            FamilySummaryCard(
+                                modifier = Modifier.weight(1f),
+                                value = if (canAccessHealthRecords) records.size.toString() else "—",
+                                label = "Health records",
+                                icon = Icons.Default.Description,
+                                accent = Color(0xFF397995),
+                                tint = Color(0xFFEAF2F5)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(20.dp))
 
                         // Section 2: Active Medications
-                        CaregiverListSection(
-                            title = "Medication Adherence",
+                        FamilyListSection(
+                            title = "Medications",
                             icon = Icons.Default.Medication,
                             iconBg = Color(0xFFE7F1EB),
                             iconTint = Color(0xFF176653)
                         ) {
                             if (!canAccessPrescriptions) {
                                 Text(
-                                    "Medication and prescription details are not shared with this caregiver.",
+                                    "Medication and prescription details are not shared with this family member.",
                                     color = Color.Gray,
                                     fontSize = 13.sp,
                                     modifier = Modifier.padding(vertical = 8.dp)
@@ -282,30 +386,73 @@ fun FamilyDashboardScreen(
                                 Text("No medications recorded.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
                             } else {
                                 medications.forEach { med ->
+                                    val scheduledToday = MedicationDoseRepository.isScheduledToday(med.frequency)
+                                    val scheduledDoseCount = med.timesList.size
+                                    val takenDoseCount = viewModel.takenDoseCount(med, takenDoseIds)
+                                    val allDosesTaken = scheduledDoseCount > 0 &&
+                                        takenDoseCount == scheduledDoseCount
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text(text = med.name, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = Color(0xFF1E293B))
-                                            Text(text = med.frequency, color = Color.Gray, fontSize = 12.sp)
+                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = med.name,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = med.frequency,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 12.sp
+                                            )
+                                            if (med.timesList.isNotEmpty()) {
+                                                Text(
+                                                    text = med.timesList.joinToString(" · "),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontSize = 12.sp,
+                                                    modifier = Modifier.padding(top = 3.dp)
+                                                )
+                                            }
                                         }
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .background(if (med.isTakenToday) Color(0xFFDCFCE7) else Color(0xFFF1F5F9))
-                                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (allDosesTaken) Color(0xFFE8F3EC)
+                                                    else MaterialTheme.colorScheme.surfaceVariant
+                                                )
+                                                .padding(horizontal = 10.dp, vertical = 8.dp)
                                         ) {
                                             Text(
-                                                text = if (med.isTakenToday) "TAKEN" else "PENDING",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Black,
-                                                color = if (med.isTakenToday) Color(0xFF166534) else Color(0xFF68766F)
+                                                text = when {
+                                                    !scheduledToday -> "NOT TODAY"
+                                                    scheduledDoseCount == 0 -> "NO TIMES"
+                                                    else -> "$takenDoseCount/$scheduledDoseCount TAKEN"
+                                                },
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = if (allDosesTaken) Color(0xFF285C43)
+                                                    else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
-                                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                                }
+                            }
+                            if (canAccessPrescriptions) {
+                                OutlinedButton(
+                                    onClick = {
+                                        navController.navigate(
+                                            "${Screen.AddMedication.route}?targetUserId=${seniorUser?.id.orEmpty()}"
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp)
+                                ) {
+                                    Text("Add medication")
                                 }
                             }
                         }
@@ -313,29 +460,61 @@ fun FamilyDashboardScreen(
                         Spacer(modifier = Modifier.height(16.dp))
 
                         // Section 3: Upcoming Consultations
-                        CaregiverListSection(
+                        if (canAccessAppointments) FamilyListSection(
                             title = "Medical Schedule",
                             icon = Icons.Default.CalendarMonth,
                             iconBg = Color(0xFFFFFBEB),
                             iconTint = Color(0xFFB45309)
                         ) {
-                            if (appointments.isEmpty()) {
+                            Button(
+                                onClick = {
+                                    navController.navigate(
+                                        "${Screen.AddAppointment.route}?targetUserId=${seniorUser?.id.orEmpty()}"
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Add appointment", fontWeight = FontWeight.Bold)
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            if (upcomingAppointments.isEmpty()) {
                                 Text("No upcoming consultations.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
                             } else {
-                                appointments.filter { it.status == "UPCOMING" }.take(3).forEach { appt ->
+                                upcomingAppointments
+                                    .sortedBy { it.dateTime }
+                                    .take(3)
+                                    .forEach { appt ->
                                     val dateStr = SimpleDateFormat("MMM d • h:mm a", Locale.getDefault()).format(Date(appt.dateTime))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Column {
-                                            Text(text = appt.doctorName, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = Color(0xFF1E293B))
-                                            Text(text = appt.specialization, color = Color.Gray, fontSize = 12.sp)
+                                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                            Text(
+                                                text = appt.doctorName,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = appt.specialization.ifBlank { "Appointment" },
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                fontSize = 12.sp
+                                            )
                                         }
-                                        Text(text = dateStr, color = LightPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            text = dateStr,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            textAlign = TextAlign.End
+                                        )
                                     }
-                                    HorizontalDivider(color = Color(0xFFF1F5F9))
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
                                 }
                             }
                         }
@@ -343,15 +522,15 @@ fun FamilyDashboardScreen(
                         Spacer(modifier = Modifier.height(16.dp))
 
                         // Section 4: Upload Documents for Senior
-                        CaregiverListSection(
-                            title = "Senior Digital Health Records",
+                        FamilyListSection(
+                            title = "Health records",
                             icon = Icons.Default.Bloodtype,
                             iconBg = Color(0xFFDBEAFE),
                             iconTint = Color(0xFF1D4ED8)
                         ) {
                             if (!canAccessHealthRecords) {
                                 Text(
-                                    "Health records and notes are not shared with this caregiver.",
+                                    "Health records and notes are not shared with this family member.",
                                     color = Color.Gray,
                                     fontSize = 13.sp,
                                     modifier = Modifier.padding(vertical = 8.dp)
@@ -374,7 +553,7 @@ fun FamilyDashboardScreen(
                                         )
                                         Spacer(modifier = Modifier.width(10.dp))
                                         Text(
-                                            text = "Family Caregiver Upload: Add lab results, PDF documents, and visit notes for your senior.",
+                                            text = "Add lab results, PDF documents, and visit notes to your family member's records.",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = Color(0xFF1E40AF),
@@ -383,36 +562,19 @@ fun FamilyDashboardScreen(
                                     }
                                 }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                Button(
+                                    onClick = {
+                                        navController.navigate(
+                                            "${Screen.AddRecord.route}?targetUserId=${seniorUser?.id.orEmpty()}"
+                                        )
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier.fillMaxWidth().height(50.dp)
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            navController.navigate("${Screen.AddRecord.route}?type=LAB_RESULTS&title=Lab Result&targetUserId=${seniorUser?.id}")
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8)),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.weight(1f).height(50.dp)
-                                    ) {
-                                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Upload Lab / PDF", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = {
-                                            navController.navigate("${Screen.AddRecord.route}?type=DOCTOR_VISIT&title=Prescription%20and%20Visit%20Note&targetUserId=${seniorUser?.id}")
-                                        },
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF1D4ED8)),
-                                        border = BorderStroke(1.5.dp, Color(0xFF1D4ED8)),
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.weight(1f).height(50.dp)
-                                    ) {
-                                        Icon(Icons.Default.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Upload Rx / Note", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
-                                    }
+                                    Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Add / Upload Health Record", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                 }
 
                                 Spacer(modifier = Modifier.height(14.dp))
@@ -457,7 +619,80 @@ fun FamilyDashboardScreen(
 }
 
 @Composable
-fun CaregiverListSection(
+private fun FamilySummaryCard(
+    modifier: Modifier = Modifier,
+    value: String,
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    tint: Color
+) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(tint),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+            }
+            Text(
+                text = value,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                minLines = 2
+            )
+        }
+    }
+}
+
+@Composable
+private fun FamilyMessageCard(
+    message: String,
+    icon: ImageVector,
+    accent: Color,
+    background: Color
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = background),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = accent,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+fun FamilyListSection(
     title: String,
     icon: ImageVector,
     iconBg: Color,
@@ -465,13 +700,17 @@ fun CaregiverListSection(
     actionButton: @Composable (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    var expanded by rememberSaveable(title, "initially-collapsed") { mutableStateOf(false) }
+    val shape = RoundedCornerShape(22.dp)
+
     Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
+        shape = shape,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        modifier = Modifier.fillMaxWidth().border(1.dp, Color(0xFFF1F5F9), RoundedCornerShape(20.dp))
+        modifier = Modifier.fillMaxWidth().animateContentSize()
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth(),
@@ -479,18 +718,43 @@ fun CaregiverListSection(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        modifier = Modifier.size(32.dp).clip(CircleShape).background(iconBg),
+                        modifier = Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(iconBg),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(icon, null, tint = iconTint, modifier = Modifier.size(16.dp))
+                        Icon(icon, null, tint = iconTint, modifier = Modifier.size(19.dp))
                     }
                     Spacer(modifier = Modifier.width(10.dp))
-                    Text(text = title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF1E293B))
+                    Text(
+                        text = title,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
                 actionButton?.invoke()
+                IconButton(
+                    onClick = { expanded = !expanded },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                ) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        contentDescription = if (expanded) "Collapse $title" else "Expand $title",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(12.dp))
-            content()
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    content()
+                }
+            }
         }
     }
 }

@@ -236,6 +236,12 @@ fun PrescriptionsScreen(
         }
     }
 
+    LaunchedEffect(viewModel) {
+        viewModel.deleteErrors.collect { message ->
+            Toast.makeText(context, "Prescription could not be deleted: $message", Toast.LENGTH_LONG).show()
+        }
+    }
+
     val setupResultState = navController.currentBackStackEntry
         ?.savedStateHandle
         ?.getStateFlow<String?>("prescription_setup_result", null)

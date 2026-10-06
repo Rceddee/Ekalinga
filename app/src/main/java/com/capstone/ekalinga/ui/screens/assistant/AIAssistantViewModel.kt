@@ -91,13 +91,20 @@ class AIAssistantViewModel @Inject constructor(
     private fun observeCurrentUserAndMessages() {
         viewModelScope.launch {
             chatController.currentUserProfile.collectLatest { user ->
-                val uid = user?.id ?: chatController.currentUserId ?: "senior_user"
-                loadMessagesForUser(uid)
+                val uid = user?.id ?: chatController.currentUserId
+                if (uid != null) {
+                    loadMessagesForUser(uid)
+                } else {
+                    messagesJob?.cancel()
+                    _messages.value = emptyList()
+                }
                 
                 // Observe unread notifications
-                launch {
-                    notificationController.getUnreadCount(uid).collectLatest { count ->
-                        _unreadNotificationsCount.value = count
+                if (uid != null) {
+                    launch {
+                        notificationController.getUnreadCount(uid).collectLatest { count ->
+                            _unreadNotificationsCount.value = count
+                        }
                     }
                 }
             }
@@ -117,10 +124,9 @@ class AIAssistantViewModel @Inject constructor(
         }
     }
 
-    fun getActiveUserId(): String {
+    fun getActiveUserId(): String? {
         return chatController.currentUserId
             ?: currentUser.value?.id
-            ?: "senior_user"
     }
 
     fun onInputTextChanged(text: String) {
@@ -132,6 +138,10 @@ class AIAssistantViewModel @Inject constructor(
         if (textToSend.isEmpty()) return
 
         val uid = getActiveUserId()
+        if (uid.isNullOrBlank()) {
+            _sendError.value = "Sign in again before sending a message."
+            return
+        }
         _inputText.value = ""
         _isLoading.value = true
 
@@ -187,7 +197,7 @@ class AIAssistantViewModel @Inject constructor(
         tts?.stop()
         _speakingMessageId.value = null
 
-        val uid = getActiveUserId()
+        val uid = getActiveUserId() ?: return
         viewModelScope.launch {
             chatController.clearChat(uid)
         }

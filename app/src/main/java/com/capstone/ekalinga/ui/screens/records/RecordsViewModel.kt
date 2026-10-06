@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.capstone.ekalinga.controller.NotificationController
 import com.capstone.ekalinga.controller.RecordsController
+import com.capstone.ekalinga.controller.FamilyController
 import com.capstone.ekalinga.data.model.HealthRecord
 import com.capstone.ekalinga.data.model.User
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -24,12 +25,13 @@ import javax.inject.Inject
 class RecordsViewModel @Inject constructor(
     private val recordsController: RecordsController,
     private val notificationController: NotificationController,
+    private val familyController: FamilyController,
     private val savedStateHandle: SavedStateHandle
 ) : ViewModel() {
 
     val currentUser: StateFlow<User?> = recordsController.currentUserProfile
 
-    val isCaregiverUpload: Boolean = !savedStateHandle.get<String>("targetUserId").isNullOrBlank()
+    val isFamilyUpload: Boolean = !savedStateHandle.get<String>("targetUserId").isNullOrBlank()
 
     private val _records = MutableStateFlow<List<HealthRecord>>(emptyList())
     val records: StateFlow<List<HealthRecord>> = _records.asStateFlow()
@@ -168,61 +170,103 @@ class RecordsViewModel @Inject constructor(
 
     fun addRecord(uploaderId: String? = null) {
         val targetId = savedStateHandle.get<String>("targetUserId")?.takeIf { it.isNotEmpty() }
-        val uid = targetId ?: recordsController.currentUserId ?: currentUser.value?.id ?: "senior_user"
-        val currentLoggedInUid = recordsController.currentUserId ?: currentUser.value?.id ?: uid
+        val loggedInUid = recordsController.currentUserId ?: currentUser.value?.id
+        val uid = targetId ?: loggedInUid
+        if (uid.isNullOrBlank() || (targetId != null && loggedInUid.isNullOrBlank())) {
+            viewModelScope.launch {
+                _recordEvents.emit(RecordEvent.SaveFailure("Sign in again before saving a health record."))
+            }
+            return
+        }
+        val currentLoggedInUid = loggedInUid
 
         val category = when (_type.value) {
             "VITALS" -> "Vitals"
             "LAB_RESULTS" -> "Lab Results"
             "DOCTOR_VISIT" -> "Doctor Visit"
-            else -> "Other"
+            else -> "Procedure"
         }
 
         viewModelScope.launch {
             _isLoading.value = true
-            
-            var docUrl: String? = null
-            if (_selectedFileUri.value != null && _selectedFileName.value != null) {
-                recordsController.uploadDocument(uid, _selectedFileUri.value!!, _selectedFileName.value!!)
-                    .onSuccess { docUrl = it }
-                    .onFailure { 
-                        // Cloudinary upload failed
+            try {
+                var docUrl: String? = null
+                val fileUri = _selectedFileUri.value
+                val fileName = _selectedFileName.value
+                if (fileUri != null && fileName != null) {
+                    val uploadResult = recordsController.uploadDocument(uid, fileUri, fileName)
+                    if (uploadResult.isFailure) {
+                        val error = uploadResult.exceptionOrNull()
+                        Log.e("RecordsVM", "Document upload failed", error)
+                        _recordEvents.emit(
+                            RecordEvent.SaveFailure(error?.message ?: "Document upload failed. Please try again.")
+                        )
+                        return@launch
                     }
-            }
+                    docUrl = uploadResult.getOrThrow()
+                }
 
-            recordsController.addRecord(
-                userId = uid,
-                type = _type.value,
-                title = _title.value,
-                value = _value.value,
-                unit = _unit.value,
-                notes = _notes.value,
-                categoryTag = category,
-                statusBadge = _statusBadge.value,
-                documentUri = docUrl,
-                fileType = _selectedFileName.value?.substringAfterLast(".", ""),
-                uploadedBy = uploaderId ?: currentLoggedInUid
-            ).onSuccess {
-                _title.value = ""
-                _value.value = ""
-                _unit.value = ""
-                _notes.value = ""
-                _selectedFileUri.value = null
-                _selectedFileName.value = null
-                _recordEvents.emit(RecordEvent.RecordAddedSuccess)
+                recordsController.addRecord(
+                    userId = uid,
+                    type = _type.value,
+                    title = _title.value,
+                    value = _value.value,
+                    unit = _unit.value,
+                    notes = _notes.value,
+                    categoryTag = category,
+                    statusBadge = _statusBadge.value,
+                    documentUri = docUrl,
+                    fileType = fileName?.substringAfterLast(".", ""),
+                    uploadedBy = uploaderId ?: currentLoggedInUid
+                ).onSuccess {
+                    if (targetId != null) {
+                        familyController.logFamilyActivity(
+                            seniorId = targetId,
+                            activityType = "RECORD_ADDED",
+                            itemName = _title.value.trim()
+                        ).onFailure {
+                            Log.e("RecordsVM", "Health record saved, but Family activity could not be logged", it)
+                        }
+                    }
+                    _title.value = ""
+                    _value.value = ""
+                    _unit.value = ""
+                    _notes.value = ""
+                    _selectedFileUri.value = null
+                    _selectedFileName.value = null
+                    _recordEvents.emit(RecordEvent.RecordAddedSuccess)
+                }.onFailure { error ->
+                    Log.e("RecordsVM", "Record save failed", error)
+                    _recordEvents.emit(
+                        RecordEvent.SaveFailure(error.message ?: "Health record could not be saved.")
+                    )
+                }
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Log.e("RecordsVM", "Unexpected record save failure", error)
+                _recordEvents.emit(
+                    RecordEvent.SaveFailure(error.message ?: "Health record could not be saved.")
+                )
+            } finally {
+                _isLoading.value = false
             }
-            _isLoading.value = false
         }
     }
 
     fun deleteRecord(recordId: String) {
-        val uid = recordsController.currentUserId ?: currentUser.value?.id ?: "senior_user"
+        val uid = recordsController.currentUserId ?: currentUser.value?.id ?: return
         viewModelScope.launch {
-            recordsController.deleteRecord(uid, recordId)
+            recordsController.deleteRecord(uid, recordId).onFailure { error ->
+                Log.e("RecordsVM", "Failed to delete health record $recordId", error)
+                _recordEvents.emit(
+                    RecordEvent.SaveFailure(error.message ?: "Health record could not be deleted.")
+                )
+            }
         }
     }
 }
 
 sealed class RecordEvent {
     object RecordAddedSuccess : RecordEvent()
+    data class SaveFailure(val message: String) : RecordEvent()
 }

@@ -6,6 +6,7 @@ import com.capstone.ekalinga.data.model.Medication
 import com.capstone.ekalinga.notifications.ReminderScheduler
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
 import javax.inject.Inject
@@ -21,10 +22,72 @@ class MedicationRepository @Inject constructor(
         return medicationDao.getMedicationsForUser(userId)
     }
 
+    suspend fun clearLocalMedications(userId: String) {
+        medicationDao.getMedicationsSnapshotForUser(userId).forEach { medication ->
+            medication.timesList.forEach { time ->
+                reminderScheduler.cancelReminder(medication.id + time)
+                reminderScheduler.cancelMissedDoseCheck(userId, medication.id, time)
+            }
+        }
+        medicationDao.clearMedicationsForUser(userId)
+    }
+
+    fun observeRealtimeUpdates(
+        userId: String,
+        scheduleLocalReminders: Boolean = true
+    ): Flow<Unit> =
+        observeUserCollectionSnapshots(firestore, userId, "medications").map { snapshot ->
+            val remoteIds = snapshot.documents.mapTo(mutableSetOf()) { it.id }
+            snapshot.documents.forEach { document ->
+                val medication = document.toObject(Medication::class.java) ?: return@forEach
+                val local = medicationDao.getMedicationById(document.id)
+                if (local != null && !local.isSynced && !document.metadata.hasPendingWrites()) {
+                    return@forEach
+                }
+                val incoming = medication.copy(isSynced = !document.metadata.hasPendingWrites())
+                if (scheduleLocalReminders && local != null) {
+                    (local.timesList - incoming.timesList.toSet()).forEach { time ->
+                        reminderScheduler.cancelReminder(local.id + time)
+                    }
+                }
+                medicationDao.insertMedication(incoming)
+                if (scheduleLocalReminders && incoming.isNotificationEnabled) {
+                    incoming.timesList.forEach { time ->
+                        reminderScheduler.scheduleMedicationReminder(
+                            medicationId = incoming.id + time,
+                            name = incoming.name,
+                            dosage = incoming.dosage,
+                            timeStr = time,
+                            frequency = incoming.frequency
+                        )
+                    }
+                } else if (scheduleLocalReminders) {
+                    incoming.timesList.forEach { time ->
+                        reminderScheduler.cancelReminder(incoming.id + time)
+                    }
+                }
+            }
+
+            if (!snapshot.metadata.isFromCache) {
+                medicationDao.getMedicationsSnapshotForUser(userId)
+                    .filter { it.isSynced && it.id !in remoteIds }
+                    .forEach { medication ->
+                        medicationDao.deleteMedicationById(medication.id)
+                        medication.timesList.forEach { time ->
+                            reminderScheduler.cancelReminder(medication.id + time)
+                        }
+                    }
+            }
+            Unit
+        }
+
     suspend fun getMedicationById(medicationId: String): Medication? =
         medicationDao.getMedicationById(medicationId)
 
-    suspend fun syncMedications(userId: String): Result<Unit> {
+    suspend fun syncMedications(
+        userId: String,
+        scheduleLocalReminders: Boolean = true
+    ): Result<Unit> {
         return try {
             medicationDao.getUnsyncedMedicationsForUser(userId).forEach { medication ->
                 firestore.collection("users")
@@ -45,7 +108,9 @@ class MedicationRepository @Inject constructor(
             val remoteMedications = snapshot.toObjects(Medication::class.java)
             if (remoteMedications.isNotEmpty()) {
                 medicationDao.insertMedications(remoteMedications.map { it.copy(isSynced = true) })
-                reminderScheduler.scheduleAllMedications(remoteMedications)
+                if (scheduleLocalReminders) {
+                    reminderScheduler.scheduleAllMedications(remoteMedications)
+                }
             }
             Result.success(Unit)
         } catch (e: Exception) {
@@ -69,6 +134,9 @@ class MedicationRepository @Inject constructor(
         endDate: Long = System.currentTimeMillis() + (30L * 24 * 60 * 60 * 1000),
         rxCui: String = ""
     ): Result<Medication> {
+        if (userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("A signed-in user is required to save a medication."))
+        }
         val timesCsv = timesList.joinToString(",")
         val medication = Medication(
             id = UUID.randomUUID().toString(),
@@ -90,13 +158,17 @@ class MedicationRepository @Inject constructor(
             isSynced = false
         )
 
-        // Save locally first
-        medicationDao.insertMedication(medication)
+        try {
+            medicationDao.insertMedication(medication)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("MedicationRepo", "Failed to save medication locally for user $userId", e)
+            return Result.failure(e)
+        }
 
-        // Schedule reminders
         medication.timesList.forEach { time ->
             reminderScheduler.scheduleMedicationReminder(
-                medicationId = medication.id + time, // Unique ID per time slot
+                medicationId = medication.id + time,
                 name = medication.name,
                 dosage = medication.dosage,
                 timeStr = time,
@@ -104,7 +176,6 @@ class MedicationRepository @Inject constructor(
             )
         }
 
-        // Sync with Firestore
         return try {
             firestore.collection("users")
                 .document(userId)

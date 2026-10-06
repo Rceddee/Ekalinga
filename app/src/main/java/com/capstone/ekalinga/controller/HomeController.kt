@@ -9,6 +9,7 @@ import com.capstone.ekalinga.data.repository.AppointmentRepository
 import com.capstone.ekalinga.data.repository.AuthRepository
 import com.capstone.ekalinga.data.repository.HealthRecordRepository
 import com.capstone.ekalinga.data.repository.MedicationRepository
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import com.google.firebase.auth.FirebaseAuth
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +21,7 @@ class HomeController @Inject constructor(
     private val authRepository: AuthRepository,
     private val healthRecordRepository: HealthRecordRepository,
     private val medicationRepository: MedicationRepository,
+    private val medicationDoseRepository: MedicationDoseRepository,
     private val appointmentRepository: AppointmentRepository,
     private val dataSeeder: DataSeeder,
 ) {
@@ -61,9 +63,29 @@ class HomeController @Inject constructor(
         return appointmentRepository.getAppointments(userId)
     }
 
+    fun observeMedicationUpdates(userId: String): Flow<Unit> =
+        medicationRepository.observeRealtimeUpdates(userId)
+
+    fun observeAppointmentUpdates(userId: String): Flow<Unit> =
+        appointmentRepository.observeRealtimeUpdates(userId)
+
+    fun observeRecordUpdates(userId: String): Flow<Unit> =
+        healthRecordRepository.observeRealtimeUpdates(userId)
+
     suspend fun toggleMedicationTaken(medicationId: String, isTaken: Boolean): Result<Unit> {
         return medicationRepository.toggleMedicationTaken(medicationId, isTaken)
     }
+
+    fun observeTakenDoseIds(userId: String, doseDate: String): Flow<Set<String>> =
+        medicationDoseRepository.observeTakenDoseIds(userId, doseDate)
+
+    suspend fun markDoseTaken(
+        userId: String,
+        medication: Medication,
+        scheduledTime: String,
+        doseDate: String
+    ): Result<Unit> =
+        medicationDoseRepository.markDoseTaken(userId, medication, scheduledTime, doseDate)
 
     suspend fun syncUserData(userId: String) {
         try {

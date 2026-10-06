@@ -46,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -85,6 +86,7 @@ fun HomeScreen(
     val dateFormatted by viewModel.currentDateFormatted.collectAsState()
     val medications by viewModel.medications.collectAsState()
     val appointments by viewModel.appointments.collectAsState()
+    val doseError by viewModel.doseError.collectAsState()
 
     val bloodPressure by viewModel.bloodPressure.collectAsState()
     val bpStatus by viewModel.bpStatus.collectAsState()
@@ -369,6 +371,14 @@ fun HomeScreen(
                         modifier = Modifier.clickable { navController.navigate(Screen.Medication.route) }
                     )
                 }
+                doseError?.let { error ->
+                    Text(
+                        text = error,
+                        color = Color(0xFFB91C1C),
+                        fontSize = 13.sp,
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -423,35 +433,38 @@ fun HomeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        medications.take(4).forEach { med ->
+                        medications
+                            .filter { MedicationDoseRepository.isScheduledToday(it.frequency) }
+                            .take(4)
+                            .forEach { med ->
                             Card(
                                 shape = RoundedCornerShape(18.dp),
                                 colors = CardDefaults.cardColors(containerColor = Color.White),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(14.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                        .padding(14.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.fillMaxWidth()
                                     ) {
+                                        val allTaken = med.timesList.isNotEmpty() &&
+                                            med.timesList.all { viewModel.isDoseTaken(med, it) }
                                         Box(
                                             modifier = Modifier
                                                 .size(42.dp)
                                                 .clip(RoundedCornerShape(12.dp))
-                                                .background(if (med.isTakenToday) Color(0xFFDCFCE7) else Color(0xFFE7F1EB)),
+                                                .background(if (allTaken) Color(0xFFDCFCE7) else Color(0xFFE7F1EB)),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = if (med.isTakenToday) Icons.Default.CheckCircle else Icons.Default.LocalPharmacy,
+                                                imageVector = if (allTaken) Icons.Default.CheckCircle else Icons.Default.LocalPharmacy,
                                                 contentDescription = null,
-                                                tint = if (med.isTakenToday) Color(0xFF16A34A) else Color(0xFF176653),
+                                                tint = if (allTaken) Color(0xFF16A34A) else Color(0xFF176653),
                                                 modifier = Modifier.size(22.dp)
                                             )
                                         }
@@ -461,32 +474,44 @@ fun HomeScreen(
                                                 text = med.name,
                                                 fontSize = 15.5.sp,
                                                 fontWeight = FontWeight.ExtraBold,
-                                                color = if (med.isTakenToday) Color(0xFF4E5D55) else Color(0xFF172722)
+                                                color = if (allTaken) Color(0xFF4E5D55) else Color(0xFF172722)
                                             )
                                             Text(
-                                                text = "${med.dosage} • ${med.timesCsv.ifBlank { "08:00 AM" }} • ${med.frequency.ifBlank { "Mon-Sun" }}",
+                                                text = "${med.dosage} • ${med.frequency.ifBlank { "Daily" }}",
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (med.isTakenToday) Color(0xFF68766F) else Color(0xFF35463F)
+                                                color = if (allTaken) Color(0xFF68766F) else Color(0xFF35463F)
                                             )
                                         }
                                     }
 
-                                    Button(
-                                        onClick = { viewModel.toggleMedication(med) },
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (med.isTakenToday) Color(0xFFDCFCE7) else Color(0xFF176653)
-                                        ),
-                                        shape = RoundedCornerShape(12.dp),
-                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                        modifier = Modifier.height(36.dp)
-                                    ) {
-                                        Text(
-                                            text = if (med.isTakenToday) "TAKEN" else "TAKE",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.Black,
-                                            color = if (med.isTakenToday) Color(0xFF166534) else Color.White
-                                        )
+                                    med.timesList.ifEmpty { listOf("08:00 AM") }.forEach { time ->
+                                        val taken = viewModel.isDoseTaken(med, time)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(time, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                            Button(
+                                                onClick = { viewModel.markDoseTaken(med, time) },
+                                                enabled = !taken,
+                                                colors = ButtonDefaults.buttonColors(
+                                                    containerColor = if (taken) Color(0xFFDCFCE7) else Color(0xFF176653),
+                                                    disabledContainerColor = Color(0xFFDCFCE7)
+                                                ),
+                                                shape = RoundedCornerShape(12.dp),
+                                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                                modifier = Modifier.height(34.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (taken) "TAKEN" else "TAKE",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Black,
+                                                    color = if (taken) Color(0xFF166534) else Color.White
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }

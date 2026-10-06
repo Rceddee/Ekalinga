@@ -15,6 +15,9 @@ interface HealthRecordDao {
     @Query("SELECT * FROM health_records WHERE id = :id LIMIT 1")
     suspend fun getRecordById(id: String): HealthRecord?
 
+    @Query("SELECT * FROM health_records WHERE userId = :userId")
+    suspend fun getRecordsSnapshotForUser(userId: String): List<HealthRecord>
+
     @Query("SELECT * FROM health_records WHERE userId = :userId AND isSynced = 0")
     suspend fun getUnsyncedRecordsForUser(userId: String): List<HealthRecord>
 

@@ -1,0 +1,404 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
+    }
+
+    function hasRole(uid, role) {
+      return exists(userPath(uid)) && get(userPath(uid)).data.role == role;
+    }
+
+    function familyMemberPath(seniorUid, caregiverUid) {
+      return /databases/$(database)/documents/users/$(seniorUid)/familyMembers/$(caregiverUid);
+    }
+
+    function familySummaryPath(seniorUid, caregiverUid) {
+      return /databases/$(database)/documents/users/$(seniorUid)/familySummaries/$(caregiverUid);
+    }
+
+    function invitePath(code) {
+      return /databases/$(database)/documents/familyInvites/$(code);
+    }
+
+    function canReadSharedData(seniorUid, permission) {
+      let member = get(familyMemberPath(seniorUid, request.auth.uid)).data;
+      return isLinkedCaregiver(seniorUid)
+        && member[permission] == true;
+    }
+
+    function isLinkedCaregiver(seniorUid) {
+      let caregiver = get(userPath(request.auth.uid)).data;
+      return signedIn()
+        && caregiver.role == 'FAMILY'
+        && caregiver.linkedSeniorId == seniorUid
+        && exists(familyMemberPath(seniorUid, request.auth.uid));
+    }
+
+    function validInviteCode(code) {
+      return code is string
+        && code.size() == 20
+        && code.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{20}$');
+    }
+
+    function validInviteForLink(code, seniorUid, caregiverUid) {
+      let path = invitePath(code);
+      return validInviteCode(code)
+        && exists(path)
+        && existsAfter(path)
+        && get(path).data.seniorUid == seniorUid
+        && get(path).data.used == false
+        && get(path).data.expiresAt > request.time
+        && getAfter(path).data.used == true
+        && getAfter(path).data.redeemedByUid == caregiverUid;
+    }
+
+    function validLinkedMemberAfter(seniorUid, caregiverUid) {
+      let memberPath = familyMemberPath(seniorUid, caregiverUid);
+      let summaryPath = familySummaryPath(seniorUid, caregiverUid);
+      let caregiverPath = userPath(caregiverUid);
+      let member = getAfter(memberPath).data;
+      let summary = getAfter(summaryPath).data;
+      let code = member.inviteCode;
+      let invite = get(invitePath(code)).data;
+      return hasRole(seniorUid, 'SENIOR')
+        && hasRole(caregiverUid, 'FAMILY')
+        && existsAfter(memberPath)
+        && existsAfter(summaryPath)
+        && getAfter(caregiverPath).data.linkedSeniorId == seniorUid
+        && getAfter(caregiverPath).data.linkedSeniorName == invite.seniorName
+        && getAfter(caregiverPath).data.linkedSeniorPhotoUrl == invite.seniorPhotoUrl
+        && validInviteForLink(code, seniorUid, caregiverUid)
+        && member.id == caregiverUid
+        && member.seniorUserId == seniorUid
+        && member.canAccessSOS == invite.canAccessSOS
+        && member.canAccessPrescriptions == invite.canAccessPrescriptions
+        && member.canAccessMessages == invite.canAccessMessages
+        && member.canAccessAppointments == invite.canAccessAppointments
+        && summary.name == invite.seniorName
+        && summary.photoUrl == invite.seniorPhotoUrl;
+    }
+
+    function validCaregiverProfileLink(userId) {
+      let seniorUid = request.resource.data.linkedSeniorId;
+      let memberPath = familyMemberPath(seniorUid, userId);
+      let summaryPath = familySummaryPath(seniorUid, userId);
+      let code = getAfter(memberPath).data.inviteCode;
+      return request.resource.data.role == 'FAMILY'
+        && seniorUid is string
+        && seniorUid.size() > 0
+        && existsAfter(memberPath)
+        && existsAfter(summaryPath)
+        && validInviteForLink(code, seniorUid, userId);
+    }
+
+    function validSeniorRevocation(userId) {
+      let seniorUid = resource.data.linkedSeniorId;
+      return request.auth.uid == seniorUid
+        && resource.data.role == 'FAMILY'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'linkedSeniorId',
+          'linkedSeniorName',
+          'linkedSeniorPhotoUrl'
+        ])
+        && request.resource.data.linkedSeniorId == ''
+        && request.resource.data.linkedSeniorName == ''
+        && request.resource.data.linkedSeniorPhotoUrl == ''
+        && !existsAfter(familyMemberPath(seniorUid, userId))
+        && !existsAfter(familySummaryPath(seniorUid, userId));
+    }
+
+    function profileCreateIsValid(userId) {
+      return signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role in ['SENIOR', 'FAMILY']
+        && request.resource.data.get('linkedSeniorId', '') == ''
+        && request.resource.data.get('linkedSeniorName', '') == ''
+        && request.resource.data.get('linkedSeniorPhotoUrl', '') == '';
+    }
+
+    function ownerProfileUpdateIsValid(userId) {
+      return signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.get('linkedSeniorId', '') == resource.data.get('linkedSeniorId', '')
+        && request.resource.data.get('linkedSeniorName', '') == resource.data.get('linkedSeniorName', '')
+        && request.resource.data.get('linkedSeniorPhotoUrl', '') == resource.data.get('linkedSeniorPhotoUrl', '');
+    }
+
+    function validInviteCreate() {
+      let data = request.resource.data;
+      return signedIn()
+        && hasRole(request.auth.uid, 'SENIOR')
+        && data.keys().hasOnly([
+          'seniorUid',
+          'seniorName',
+          'seniorPhotoUrl',
+          'canAccessSOS',
+          'canAccessPrescriptions',
+          'canAccessMessages',
+          'canAccessAppointments',
+          'createdAt',
+          'expiresAt',
+          'used',
+          'redeemedByUid'
+        ])
+        && data.seniorUid == request.auth.uid
+        && data.seniorName is string
+        && data.seniorPhotoUrl is string
+        && data.canAccessSOS is bool
+        && data.canAccessPrescriptions is bool
+        && data.canAccessMessages is bool
+        && data.canAccessAppointments is bool
+        && data.createdAt == request.time
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(15, 'm')
+        && data.used == false
+        && data.redeemedByUid == '';
+    }
+
+    function validInviteRedemption(code) {
+      let data = resource.data;
+      let updated = request.resource.data;
+      return signedIn()
+        && hasRole(request.auth.uid, 'FAMILY')
+        && data.used == false
+        && data.expiresAt > request.time
+        && updated.used == true
+        && updated.redeemedByUid == request.auth.uid
+        && updated.redeemedAt == request.time
+        && updated.diff(data).affectedKeys().hasOnly(['used', 'redeemedByUid', 'redeemedAt'])
+        && validLinkedMemberAfter(data.seniorUid, request.auth.uid)
+        && validInviteForLink(code, data.seniorUid, request.auth.uid);
+    }
+
+    function validMemberCreate(seniorUid, caregiverUid) {
+      let data = request.resource.data;
+      let code = data.inviteCode;
+      return signedIn()
+        && request.auth.uid == caregiverUid
+        && data.keys().hasOnly([
+          'id',
+          'seniorUserId',
+          'name',
+          'relationship',
+          'phoneNumber',
+          'lastActive',
+          'accessLevel',
+          'avatarInitials',
+          'canAccessSOS',
+          'canAccessPrescriptions',
+          'canAccessMessages',
+          'canAccessAppointments',
+          'isPrimary',
+          'inviteCode'
+        ])
+        && data.id == caregiverUid
+        && data.seniorUserId == seniorUid
+        && data.name is string
+        && data.relationship is string
+        && data.phoneNumber is string
+        && data.lastActive is string
+        && data.accessLevel == 'Full Access'
+        && data.avatarInitials is string
+        && data.canAccessSOS is bool
+        && data.canAccessPrescriptions is bool
+        && data.canAccessMessages is bool
+        && data.canAccessAppointments is bool
+        && data.isPrimary == true
+        && validInviteForLink(code, seniorUid, caregiverUid)
+        && validLinkedMemberAfter(seniorUid, caregiverUid);
+    }
+
+    function validSummaryCreate(seniorUid, caregiverUid) {
+      let data = request.resource.data;
+      let memberPath = familyMemberPath(seniorUid, caregiverUid);
+      let code = getAfter(memberPath).data.inviteCode;
+      let invite = get(invitePath(code)).data;
+      return signedIn()
+        && request.auth.uid == caregiverUid
+        && data.keys().hasOnly(['name', 'photoUrl', 'updatedAt'])
+        && data.name == invite.seniorName
+        && data.photoUrl == invite.seniorPhotoUrl
+        && data.updatedAt == request.time
+        && validLinkedMemberAfter(seniorUid, caregiverUid);
+    }
+
+    match /users/{userId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if profileCreateIsValid(userId);
+      allow update: if ownerProfileUpdateIsValid(userId)
+        || (signedIn()
+          && request.auth.uid == userId
+          && resource.data.role == 'FAMILY'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'linkedSeniorId',
+            'linkedSeniorName',
+            'linkedSeniorPhotoUrl'
+          ])
+          && validCaregiverProfileLink(userId))
+        || (signedIn() && validSeniorRevocation(userId));
+      allow delete: if false;
+    }
+
+    match /users/{seniorUid}/familyMembers/{caregiverUid} {
+      allow get: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (request.auth.uid == caregiverUid && isLinkedCaregiver(seniorUid)));
+      allow list: if signedIn() && request.auth.uid == seniorUid;
+      allow create: if validMemberCreate(seniorUid, caregiverUid);
+      allow update: if signedIn()
+        && ((request.auth.uid == seniorUid
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'canAccessSOS',
+              'canAccessPrescriptions',
+              'canAccessMessages',
+              'canAccessAppointments'
+            ])
+            && request.resource.data.id == resource.data.id
+            && request.resource.data.seniorUserId == seniorUid)
+          || validMemberCreate(seniorUid, caregiverUid));
+      allow delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
+    match /users/{seniorUid}/familySummaries/{caregiverUid} {
+      allow get: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (request.auth.uid == caregiverUid
+            && exists(familyMemberPath(seniorUid, caregiverUid))
+            && get(userPath(caregiverUid)).data.role == 'FAMILY'
+            && get(userPath(caregiverUid)).data.linkedSeniorId == seniorUid));
+      allow list: if signedIn() && request.auth.uid == seniorUid;
+      allow create: if validSummaryCreate(seniorUid, caregiverUid);
+      allow update: if signedIn()
+        && (request.auth.uid == seniorUid || validSummaryCreate(seniorUid, caregiverUid));
+      allow delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
+    match /users/{seniorUid}/familyActivity/{activityId} {
+      allow read: if signedIn() && request.auth.uid == seniorUid;
+      allow create: if isLinkedCaregiver(seniorUid)
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'seniorUserId',
+          'actorUid',
+          'activityType',
+          'message',
+          'iconType',
+          'timestamp'
+        ])
+        && request.resource.data.id == activityId
+        && request.resource.data.seniorUserId == seniorUid
+        && request.resource.data.actorUid == request.auth.uid
+        && request.resource.data.activityType in [
+          'DASHBOARD_VIEW',
+          'RECORD_ADDED',
+          'APPOINTMENT_ADDED',
+          'MEDICATION_ADDED',
+          'MEDICATION_UPDATED'
+        ]
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.message.size() <= 160
+        && request.resource.data.iconType in ['VIEW', 'CONFIRM']
+        && ((request.resource.data.activityType == 'DASHBOARD_VIEW'
+            && request.resource.data.iconType == 'VIEW')
+          || (request.resource.data.activityType != 'DASHBOARD_VIEW'
+            && request.resource.data.iconType == 'CONFIRM'))
+        && request.resource.data.timestamp == request.time;
+      allow update, delete: if false;
+    }
+
+    match /users/{userId}/prescriptions/{prescriptionId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.userId == userId
+        && request.resource.data.id == prescriptionId;
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{seniorUid}/healthRecords/{recordId} {
+      allow read: if signedIn()
+        && (request.auth.uid == seniorUid || canReadSharedData(seniorUid, 'canAccessMessages'));
+      allow create: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (canReadSharedData(seniorUid, 'canAccessMessages')
+            && request.resource.data.userId == seniorUid
+            && request.resource.data.id == recordId
+            && request.resource.data.uploadedBy == request.auth.uid));
+      allow update: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (canReadSharedData(seniorUid, 'canAccessMessages')
+            && request.resource.data.userId == seniorUid
+            && request.resource.data.id == recordId
+            && resource.data.uploadedBy == request.auth.uid
+            && request.resource.data.uploadedBy == request.auth.uid));
+      allow delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
+    match /users/{seniorUid}/appointments/{appointmentId} {
+      allow read: if signedIn()
+        && (request.auth.uid == seniorUid || canReadSharedData(seniorUid, 'canAccessAppointments'));
+      allow create, update: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (canReadSharedData(seniorUid, 'canAccessAppointments')
+            && request.resource.data.userId == seniorUid
+            && request.resource.data.id == appointmentId));
+      allow delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
+    match /users/{seniorUid}/medications/{medicationId} {
+      allow read: if signedIn()
+        && (request.auth.uid == seniorUid || canReadSharedData(seniorUid, 'canAccessPrescriptions'));
+      allow create, update: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (canReadSharedData(seniorUid, 'canAccessPrescriptions')
+            && request.resource.data.userId == seniorUid
+            && request.resource.data.id == medicationId));
+      allow delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
+    match /users/{seniorUid}/medicationDoseLogs/{doseId} {
+      allow read: if signedIn()
+        && (request.auth.uid == seniorUid || canReadSharedData(seniorUid, 'canAccessPrescriptions'));
+      allow create: if signedIn()
+        && request.auth.uid == seniorUid
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'userId',
+          'medicationId',
+          'doseDate',
+          'scheduledTime',
+          'takenAt',
+          'takenByUid'
+        ])
+        && request.resource.data.id == doseId
+        && request.resource.data.userId == seniorUid
+        && request.resource.data.medicationId is string
+        && request.resource.data.doseDate is string
+        && request.resource.data.scheduledTime is string
+        && request.resource.data.takenAt == request.time
+        && request.resource.data.takenByUid == request.auth.uid;
+      allow update, delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
+    match /familyInvites/{code} {
+      allow get: if signedIn()
+        && (resource.data.seniorUid == request.auth.uid
+          || (validInviteCode(code) && hasRole(request.auth.uid, 'FAMILY')));
+      allow list: if false;
+      allow create: if validInviteCode(code) && validInviteCreate();
+      allow update: if validInviteCode(code) && validInviteRedemption(code);
+      allow delete: if signedIn() && resource.data.seniorUid == request.auth.uid;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

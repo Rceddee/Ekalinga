@@ -53,6 +53,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.capstone.ekalinga.ui.components.GradientButton
 import com.capstone.ekalinga.ui.theme.LightPrimary
+import android.widget.Toast
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +62,7 @@ fun AddRecordScreen(
     modifier: Modifier = Modifier,
     viewModel: RecordsViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val type by viewModel.type.collectAsState()
     val title by viewModel.title.collectAsState()
     val value by viewModel.value.collectAsState()
@@ -74,6 +76,9 @@ fun AddRecordScreen(
             when (event) {
                 is RecordEvent.RecordAddedSuccess -> {
                     navController.popBackStack()
+                }
+                is RecordEvent.SaveFailure -> {
+                    Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -101,7 +106,7 @@ fun AddRecordScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (viewModel.isCaregiverUpload) {
+            if (viewModel.isFamilyUpload) {
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -122,7 +127,7 @@ fun AddRecordScreen(
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
                             Text(
-                                text = "Caregiver Upload Mode",
+                                text = "Family Upload Mode",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.5.sp,
                                 color = Color(0xFF1E40AF)

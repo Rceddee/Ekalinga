@@ -57,7 +57,7 @@ class AuthControllerTest {
     fun `signUp with valid data returns success`() = runTest {
         val user = User(id = "123", email = "test@email.com", name = "Test User")
         coEvery { 
-            authRepository.signUp("test@email.com", "pass123", "Test User", "SENIOR", "") 
+            authRepository.signUp("test@email.com", "pass123", "Test User", "SENIOR")
         } returns Result.success(user)
 
         val result = authController.signUp("test@email.com", "pass123", "Test User")

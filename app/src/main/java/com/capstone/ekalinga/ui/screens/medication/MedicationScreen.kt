@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,12 +70,26 @@ fun MedicationScreen(
     val selectedTab by viewModel.selectedTabIndex.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
+    val takenDoseIds by viewModel.takenDoseIds.collectAsState()
+    val doseError by viewModel.doseError.collectAsState()
 
-    val takenCount = medications.count { it.isTakenToday }
-    val totalCount = medications.size.coerceAtLeast(1)
+    val doseKeys = medications.flatMap { medication ->
+        medication.timesList.ifEmpty { listOf("08:00 AM") }.map { time ->
+            com.capstone.ekalinga.data.repository.MedicationDoseRepository.doseDocumentId(
+                medication.id,
+                com.capstone.ekalinga.data.repository.MedicationDoseRepository.todayDoseDate(),
+                time
+            )
+        }
+    }
+    val takenCount = doseKeys.count { it in takenDoseIds }
+    val totalCount = doseKeys.size.coerceAtLeast(1)
 
-    val morningMeds = medications.filter { it.timePeriod.equals("Morning", ignoreCase = true) || it.timePeriod.isEmpty() }
-    val eveningMeds = medications.filter { it.timePeriod.equals("Evening", ignoreCase = true) || it.timePeriod.equals("Night", ignoreCase = true) }
+    val todayMeds = medications.filter {
+        com.capstone.ekalinga.data.repository.MedicationDoseRepository.isScheduledToday(it.frequency)
+    }
+    val morningMeds = todayMeds.filter { it.timePeriod.equals("Morning", ignoreCase = true) || it.timePeriod.isEmpty() }
+    val eveningMeds = todayMeds.filter { it.timePeriod.equals("Evening", ignoreCase = true) || it.timePeriod.equals("Night", ignoreCase = true) }
 
     BackHandler {
         navController.navigateToTab(Screen.Home.route)
@@ -103,6 +118,14 @@ fun MedicationScreen(
                 onProfileClick = { navController.navigate(Screen.Profile.route) },
                 onNotificationClick = { navController.navigate(Screen.Notifications.route) }
             )
+            doseError?.let {
+                Text(
+                    text = it,
+                    color = Color(0xFFB91C1C),
+                    fontSize = 13.sp,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp)
+                )
+            }
 
             // Segmented Dual Tab Switcher
             Box(
@@ -286,7 +309,8 @@ fun MedicationScreen(
                             items(morningMeds) { med ->
                                 ScheduleMedItemCard(
                                     medication = med,
-                                    onToggle = { viewModel.toggleMedication(med) }
+                                    isDoseTaken = viewModel::isDoseTaken,
+                                    onToggle = { time -> viewModel.markDoseTaken(med, time) }
                                 )
                             }
                         }
@@ -305,13 +329,14 @@ fun MedicationScreen(
                             items(eveningMeds) { med ->
                                 ScheduleMedItemCard(
                                     medication = med,
-                                    onToggle = { viewModel.toggleMedication(med) }
+                                    isDoseTaken = viewModel::isDoseTaken,
+                                    onToggle = { time -> viewModel.markDoseTaken(med, time) }
                                 )
                             }
                         }
 
                         // Other / Any Time Medications
-                        val remainingMeds = medications.filter { !morningMeds.contains(it) && !eveningMeds.contains(it) }
+                        val remainingMeds = todayMeds.filter { !morningMeds.contains(it) && !eveningMeds.contains(it) }
                         if (remainingMeds.isNotEmpty()) {
                             item {
                                 Text(
@@ -325,7 +350,8 @@ fun MedicationScreen(
                             items(remainingMeds) { med ->
                                 ScheduleMedItemCard(
                                     medication = med,
-                                    onToggle = { viewModel.toggleMedication(med) }
+                                    isDoseTaken = viewModel::isDoseTaken,
+                                    onToggle = { time -> viewModel.markDoseTaken(med, time) }
                                 )
                             }
                         }
@@ -462,7 +488,8 @@ fun MedicationScreen(
 @Composable
 fun ScheduleMedItemCard(
     medication: Medication,
-    onToggle: () -> Unit
+    isDoseTaken: (Medication, String) -> Boolean,
+    onToggle: (String) -> Unit
 ) {
     val (badgeBg, badgeText) = when (medication.colorTag) {
         "Yellow" -> Pair(Color(0xFFFEF3C7), Color(0xFF92400E))
@@ -472,28 +499,28 @@ fun ScheduleMedItemCard(
         else -> Pair(Color(0xFFCCFBF1), Color(0xFF0F766E))
     }
 
+    val times = medication.timesList.ifEmpty { listOf("08:00 AM") }
+    val allDosesTaken = times.all { isDoseTaken(medication, it) }
+
     Card(
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (medication.isTakenToday) Color(0xFFF1F5F9) else Color.White
+            containerColor = if (allDosesTaken) Color(0xFFF1F5F9) else Color.White
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (medication.isTakenToday) 0.dp else 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (allDosesTaken) 0.dp else 2.dp),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+                .padding(14.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxWidth()
             ) {
-                // Dosage Pill Badge
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -515,44 +542,50 @@ fun ScheduleMedItemCard(
                         text = medication.name,
                         fontSize = 16.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = if (medication.isTakenToday) Color(0xFF4E5D55) else Color(0xFF172722)
+                        color = if (allDosesTaken) Color(0xFF4E5D55) else Color(0xFF172722)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = medication.timesCsv.ifEmpty { "08:00 AM" },
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (medication.isTakenToday) Color(0xFF68766F) else Color(0xFF176653)
-                        )
-                        Text(
-                            text = " • ${medication.frequency.ifBlank { "Mon-Sun" }}",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF4E5D55)
-                        )
-                    }
+                    Text(
+                        text = medication.frequency.ifBlank { "Daily" },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xFF4E5D55)
+                    )
                 }
             }
 
-            // Checkmark Toggle Circle Button
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (medication.isTakenToday) Color(0xFF16A34A) else Color(0xFFCBD5E1)
+            times.forEach { time ->
+                val taken = isDoseTaken(medication, time)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = time,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (taken) Color(0xFF166534) else Color(0xFF176653)
                     )
-                    .clickable { onToggle() },
-                contentAlignment = Alignment.Center
-            ) {
-                if (medication.isTakenToday) {
-                    Icon(
-                        imageVector = Icons.Default.Check,
-                        contentDescription = "Taken",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Button(
+                        onClick = { onToggle(time) },
+                        enabled = !taken,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (taken) Color(0xFFDCFCE7) else Color(0xFF176653),
+                            disabledContainerColor = Color(0xFFDCFCE7)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text(
+                            text = if (taken) "TAKEN" else "TAKE",
+                            color = if (taken) Color(0xFF166534) else Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Black
+                        )
+                    }
                 }
             }
         }

@@ -103,6 +103,24 @@ The Worker verifies Firebase ID tokens, applies a per-user request limit, valida
    - **Authentication**: Email/Password Sign-In method.
    - **Cloud Firestore**: Database in production/test mode.
 
+### Step 5: Configure secure Family Connect rules
+
+Family linking uses Firestore-only one-time invites; Cloud Functions and Cloud Functions billing are not required. The senior creates a high-entropy invite code that expires after 15 minutes. A family member redeems it in one atomic Firestore batch that marks the invite used, creates the membership and limited senior summary, and updates the family link. The rules permit family members to read and upload senior records, appointments, and medications only when the senior has enabled the corresponding sharing permission.
+
+1. Review `firestore.rules` and test it with the Firestore Emulator:
+
+   ```powershell
+   npm install --prefix firestore-tests
+   firebase emulators:exec --only firestore --project demo-ekalinga "npm test --prefix firestore-tests"
+   ```
+2. Select the Firebase project you administer and deploy only Firestore rules when ready:
+
+   ```powershell
+   firebase deploy --only firestore:rules --project <your-firebase-project-id>
+   ```
+
+   This does not deploy functions or require Cloud Functions billing. Rules changes affect the live app, so verify the project and emulator tests before deploying. Firestore Rules cannot hash invite codes or rate-limit guesses; codes use a high-entropy random value, are one-use, and expire quickly. Never share an invite code publicly.
+
 ---
 
 ## 📱 Running the Application

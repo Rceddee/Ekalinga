@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.capstone.ekalinga.MainActivity
+import com.google.firebase.firestore.FirebaseFirestore
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -32,6 +33,11 @@ class ReminderReceiver : BroadcastReceiver() {
         ) {
             val workRequest = OneTimeWorkRequestBuilder<RescheduleWorker>().build()
             WorkManager.getInstance(context).enqueue(workRequest)
+            return
+        }
+
+        if (intent.getBooleanExtra(ReminderScheduler.EXTRA_MISSED_DOSE, false)) {
+            notifyFamilyIfDoseWasMissed(context, intent)
             return
         }
 
@@ -64,6 +70,91 @@ class ReminderReceiver : BroadcastReceiver() {
                 frequency = frequency
             )
         }
+    }
+
+    private fun notifyFamilyIfDoseWasMissed(context: Context, intent: Intent) {
+        val seniorUid = intent.getStringExtra("seniorUid")
+        val doseId = intent.getStringExtra("doseId")
+        val medicationName = intent.getStringExtra("medicationName") ?: "a scheduled medication"
+        if (seniorUid.isNullOrBlank() || doseId.isNullOrBlank()) {
+            Log.e("ReminderReceiver", "Missed-dose alarm is missing its senior or dose identifier")
+            return
+        }
+
+        val pendingResult = goAsync()
+        FirebaseFirestore.getInstance()
+            .collection("users")
+            .document(seniorUid)
+            .collection("medicationDoseLogs")
+            .document(doseId)
+            .get()
+            .addOnCompleteListener { task ->
+                try {
+                    var verificationSucceeded = false
+                    if (task.isSuccessful) {
+                        val snapshot = task.result
+                        if (snapshot == null) {
+                            Log.e("ReminderReceiver", "Dose verification returned no Firestore document snapshot")
+                        } else {
+                            verificationSucceeded = true
+                            if (!snapshot.exists()) {
+                                showMissedDoseNotification(
+                                    context,
+                                    intent.getIntExtra("id", doseId.hashCode()),
+                                    medicationName
+                                )
+                            }
+                        }
+                    } else {
+                        Log.e("ReminderReceiver", "Could not verify whether dose was taken", task.exception)
+                    }
+                    if (verificationSucceeded) {
+                        ReminderScheduler(context).scheduleNextMissedDoseCheck(intent)
+                    }
+                } finally {
+                    pendingResult.finish()
+                }
+            }
+    }
+
+    private fun showMissedDoseNotification(context: Context, id: Int, medicationName: String) {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "family_missed_dose_alerts"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    channelId,
+                    "Family medication alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts family when a scheduled medication dose is not marked taken"
+                    enableVibration(true)
+                }
+            )
+        }
+        val openFamilyDashboard = PendingIntent.getActivity(
+            context,
+            id,
+            Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra("OPEN_SCREEN", "family_dashboard")
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val message = "$medicationName was not marked taken 15 minutes after its scheduled time."
+        manager.notify(
+            id,
+            NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(android.R.drawable.ic_dialog_alert)
+                .setContentTitle("Medication dose may have been missed")
+                .setContentText(message)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setAutoCancel(true)
+                .setContentIntent(openFamilyDashboard)
+                .build()
+        )
     }
 
     private fun showNotificationAndSound(context: Context, id: Int, title: String, message: String) {

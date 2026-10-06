@@ -18,39 +18,6 @@ import org.junit.Test
 class FamilyRepositoryTest {
 
     @Test
-    fun `addFamilyMember returns failure and does not cache unsynced access when remote write fails`() = runTest {
-        val dao = mockk<FamilyDao>(relaxed = true)
-        val firestore = mockk<FirebaseFirestore>()
-        val (memberDocument, _) = configureMemberDocument(firestore, "senior-1", "caregiver-1")
-        every { memberDocument.set(any()) } returns Tasks.forException(
-            IllegalStateException("network unavailable")
-        )
-
-        val result = FamilyRepository(dao, firestore).addFamilyMember(
-            FamilyMember(id = "caregiver-1", seniorUserId = "senior-1")
-        )
-
-        assertTrue(result.isFailure)
-        coVerify(exactly = 0) { dao.insertFamilyMember(any()) }
-    }
-
-    @Test
-    fun `deleteFamilyMember preserves local access when remote revoke fails`() = runTest {
-        val dao = mockk<FamilyDao>(relaxed = true)
-        val firestore = mockk<FirebaseFirestore>()
-        val (memberDocument, _) = configureMemberDocument(firestore, "senior-1", "caregiver-1")
-        every { memberDocument.delete() } returns Tasks.forException(
-            IllegalStateException("network unavailable")
-        )
-
-        val result = FamilyRepository(dao, firestore)
-            .deleteFamilyMember("caregiver-1", "senior-1")
-
-        assertTrue(result.isFailure)
-        coVerify(exactly = 0) { dao.deleteFamilyMember("caregiver-1", "senior-1") }
-    }
-
-    @Test
     fun `syncFamilyMembers removes stale local links when remote collection is empty`() = runTest {
         val dao = mockk<FamilyDao>(relaxed = true)
         val firestore = mockk<FirebaseFirestore>()

@@ -31,11 +31,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.MaterialTheme
 import com.capstone.ekalinga.ui.theme.LightPrimary
-import com.capstone.ekalinga.ui.theme.MedicalBackground
-import com.capstone.ekalinga.ui.theme.MedicalBorder
-import com.capstone.ekalinga.ui.theme.MedicalDarkSlate
-import com.capstone.ekalinga.ui.theme.MedicalTeal
 
 @Composable
 fun EkaligaHeader(
@@ -51,29 +48,30 @@ fun EkaligaHeader(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MedicalBackground)
+            .background(MaterialTheme.colorScheme.background)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = subtitle,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MedicalTeal
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    letterSpacing = 1.1.sp,
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = title,
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MedicalDarkSlate,
-                    lineHeight = 28.sp
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    lineHeight = 30.sp
                 )
             }
 
@@ -88,8 +86,8 @@ fun EkaligaHeader(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(Color.White)
-                        .border(1.dp, MedicalBorder, CircleShape)
+                        .background(MaterialTheme.colorScheme.surface)
+                        .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = ripple(bounded = true, radius = 21.dp),
@@ -100,7 +98,7 @@ fun EkaligaHeader(
                     Icon(
                         imageVector = Icons.Default.Notifications,
                         contentDescription = "Notifications",
-                        tint = Color(0xFF35463F),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(22.dp)
                     )
 
@@ -127,7 +125,7 @@ fun EkaligaHeader(
                     modifier = Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(MedicalTeal)
+                        .background(MaterialTheme.colorScheme.primary)
                         .border(1.dp, Color.White, CircleShape)
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
@@ -151,7 +149,7 @@ fun EkaligaHeader(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(1.dp)
-                .background(MedicalBorder)
+                .background(MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
         )
     }
 }

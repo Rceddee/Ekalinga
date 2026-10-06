@@ -9,6 +9,7 @@ import com.capstone.ekalinga.data.remote.GeminiProxyClient
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.scopes.ViewModelScoped
 import kotlinx.coroutines.CancellationException
+import java.io.IOException
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -26,7 +27,16 @@ class PrescriptionAnalyzer @Inject constructor(
         )
 
         return try {
-            val prompt = """Analyze the prescription image and OCR text. Read handwriting only when reasonably clear. Do not prescribe, correct, or guess any medicine, strength, frequency, or time. If a value is unclear, return an empty string for that value. Return only JSON with this shape: {\"doctor\":\"\",\"date\":\"\",\"clinic\":\"\",\"medications\":[{\"name\":\"\",\"dosage\":\"\",\"frequency\":\"\",\"times\":[\"\"],\"quantity\":\"\"}]}.\n\nOCR text:\n$ocrText"""
+            val prompt = """
+                Analyze the prescription image and OCR text. Read handwriting only when reasonably clear.
+                Do not prescribe, correct, or guess any medicine, strength, frequency, or time.
+                If a value is unclear, return an empty string for that value.
+                Return only JSON with this shape:
+                {"doctor":"","date":"","clinic":"","medications":[{"name":"","dosage":"","frequency":"","times":[""],"quantity":""}]}
+
+                OCR text:
+                $ocrText
+            """.trimIndent()
             val bitmap = imageUri?.let(::decodeScaledBitmap)
             val responseText = try {
                 val imageBase64 = bitmap?.let { image ->
@@ -44,7 +54,9 @@ class PrescriptionAnalyzer @Inject constructor(
             }
             val jsonStart = responseText.indexOf('{')
             val jsonEnd = responseText.lastIndexOf('}')
-            if (jsonStart < 0 || jsonEnd < jsonStart) return fallbackResult(localResult)
+            if (jsonStart < 0 || jsonEnd < jsonStart) {
+                return fallbackResult(localResult, "AI returned a response that could not be read.")
+            }
 
             val json = JSONObject(responseText.substring(jsonStart, jsonEnd + 1))
             val medicationArray = json.optJSONArray("medications")
@@ -78,7 +90,9 @@ class PrescriptionAnalyzer @Inject constructor(
                     }
                 }
             }
-            if (medications.isEmpty()) return fallbackResult(localResult)
+            if (medications.isEmpty()) {
+                return fallbackResult(localResult, "AI could not identify a medication with enough confidence.")
+            }
 
             PrescriptionOcrResult(
                 medications = medications,
@@ -91,19 +105,25 @@ class PrescriptionAnalyzer @Inject constructor(
             )
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
-            fallbackResult(localResult)
+        } catch (error: Exception) {
+            val message = (error as? IOException)?.message
+                ?.takeIf(String::isNotBlank)
+                ?: "AI analysis failed. Check your connection and try again."
+            fallbackResult(localResult, message)
         }
     }
 
-    private fun fallbackResult(result: PrescriptionOcrResult): PrescriptionOcrResult =
-        result.copy(
-            aiDecodedNotice = if (result.medications.isEmpty()) {
-                "AI could not confirm the prescription. Enter medication details manually."
-            } else {
-                "AI could not confirm the prescription. Treat these as suggestions and verify every detail manually."
-            }
-        )
+    private fun fallbackResult(
+        result: PrescriptionOcrResult,
+        reason: String = "AI could not confirm the prescription."
+    ): PrescriptionOcrResult {
+        val guidance = if (result.medications.isEmpty()) {
+            "Enter medication details manually."
+        } else {
+            "Treat these as suggestions and verify every detail manually."
+        }
+        return result.copy(aiDecodedNotice = "$reason $guidance")
+    }
 
     private fun decodeScaledBitmap(uri: Uri): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

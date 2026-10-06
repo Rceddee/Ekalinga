@@ -24,7 +24,7 @@ class ProfileController @Inject constructor(
     /**
      * Saves the updated user profile to Firestore.
      * Constructs the updated user from the current user and edited fields.
-     * @return The updated [User] object.
+     * @return The updated [User] on success, or the persistence failure.
      */
     suspend fun saveProfile(
         currentUser: User,
@@ -33,16 +33,22 @@ class ProfileController @Inject constructor(
         bloodType: String,
         height: String,
         weight: String
-    ): User {
+    ): Result<User> {
+        val parsedHeight = height.toDoubleOrNull()
+        val parsedWeight = weight.toDoubleOrNull()
+        if ((height.isNotBlank() && (parsedHeight == null || parsedHeight < 0)) ||
+            (weight.isNotBlank() && (parsedWeight == null || parsedWeight < 0))
+        ) {
+            return Result.failure(IllegalArgumentException("Enter valid non-negative height and weight values."))
+        }
         val updatedUser = currentUser.copy(
             name = name.trim(),
             dob = dob.trim(),
             bloodType = bloodType.trim(),
-            height = height.toDoubleOrNull() ?: 0.0,
-            weight = weight.toDoubleOrNull() ?: 0.0
+            height = parsedHeight ?: 0.0,
+            weight = parsedWeight ?: 0.0
         )
-        authRepository.saveUserProfile(updatedUser)
-        return updatedUser
+        return authRepository.saveUserProfile(updatedUser).map { updatedUser }
     }
 
     /** Signs the current user out of Firebase Auth. */

@@ -8,7 +8,7 @@ E-KALINGA is an Android health-management application designed to help older adu
 - **Prescription review:** Extract text from a prescription image, review recognized medicines, and configure each medicine's schedule separately. Scanned details are suggestions to verify against the original prescription.
 - **Health records:** Store and review personal health records and measurements.
 - **Appointments:** Organize upcoming appointments and reminders.
-- **Family Connect:** Link a caregiver account to a senior's account and share permitted health information.
+- **Family Connect:** Link a family account to a senior's account and share permitted health information.
 - **AI health assistant:** Ask general questions or questions about the user's available health context. An authenticated Cloudflare Worker proxies requests to Gemini; the Gemini API key stays in a Worker secret rather than in the Android app.
 - **Emergency support:** Prepare an emergency message for the user's SMS app. The user reviews and sends it; the app does not confirm delivery.
 
@@ -27,7 +27,7 @@ The Android client is written in Kotlin and uses Jetpack Compose for its interfa
 - `di/` — Hilt dependency-injection configuration.
 - `gemini-proxy/` — Cloudflare Worker that authenticates Firebase ID tokens, validates AI requests, rate-limits requests per user, and calls Gemini using a server-side secret.
 
-Firebase Authentication and Cloud Firestore provide account and cloud data services. Room supports local data storage. CameraX and ML Kit provide the prescription-image capture and text-recognition flow. The Gemini proxy is a separately deployed Cloudflare Worker.
+Firebase Authentication and Cloud Firestore provide account and cloud data services. Firestore Security Rules govern the Family Connect one-time invite and linked family access without requiring Cloud Functions or a billing-enabled plan. Room supports local data storage. CameraX and ML Kit provide the prescription-image capture and text-recognition flow. The Gemini proxy is a separately deployed Cloudflare Worker.
 
 ## Technology
 
@@ -79,6 +79,10 @@ The proxy source and deployment instructions are in [`gemini-proxy/`](./gemini-p
 
 See [`SETUP_GUIDE.md`](./SETUP_GUIDE.md) for the detailed Firebase, local configuration, and Worker setup steps. Cloudflare's free tier has usage limits, and Gemini usage may incur charges depending on the account's quota and billing settings.
 
+## Family Connect security rules
+
+Family Connect uses Firestore-only one-time invites, so it does not require Cloud Functions or Cloud Functions billing. Configure `firestore.rules` for the Firebase project and test the rules in the Firestore Emulator before deployment. Invite codes are high-entropy random values stored as document IDs; Firestore Rules cannot hash them or rate-limit guesses, so codes should only be shared with the intended family member and expire after 15 minutes.
+
 ## Tests
 
 Run Android unit tests:
@@ -93,6 +97,13 @@ Run the proxy tests:
 cd gemini-proxy
 npm ci
 npm test
+```
+
+Run Firestore Security Rules tests in the local emulator (no project deployment or billing required):
+
+```powershell
+npm install --prefix firestore-tests
+firebase emulators:exec --only firestore --project demo-ekalinga "npm test --prefix firestore-tests"
 ```
 
 Automated unit tests do not replace device testing. Camera, reminders, Firebase rules, SMS handoff, and live AI behavior should be checked in their intended device and service environments.

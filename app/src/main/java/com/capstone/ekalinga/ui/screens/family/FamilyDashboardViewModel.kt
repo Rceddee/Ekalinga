@@ -8,19 +8,24 @@ import com.capstone.ekalinga.data.model.Appointment
 import com.capstone.ekalinga.data.model.HealthRecord
 import com.capstone.ekalinga.data.model.Medication
 import com.capstone.ekalinga.data.model.User
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltViewModel
 class FamilyDashboardViewModel @Inject constructor(
     private val familyController: FamilyController,
-    private val notificationController: NotificationController
+    private val notificationController: NotificationController,
+    private val medicationDoseRepository: MedicationDoseRepository
 ) : ViewModel() {
 
     val currentUser: StateFlow<User?> = familyController.currentUserProfile
@@ -34,6 +39,9 @@ class FamilyDashboardViewModel @Inject constructor(
     private val _medications = MutableStateFlow<List<Medication>>(emptyList())
     val medications: StateFlow<List<Medication>> = _medications.asStateFlow()
 
+    private val _takenDoseIds = MutableStateFlow<Set<String>>(emptySet())
+    val takenDoseIds: StateFlow<Set<String>> = _takenDoseIds.asStateFlow()
+
     private val _appointments = MutableStateFlow<List<Appointment>>(emptyList())
     val appointments: StateFlow<List<Appointment>> = _appointments.asStateFlow()
 
@@ -42,6 +50,9 @@ class FamilyDashboardViewModel @Inject constructor(
 
     private val _canAccessHealthRecords = MutableStateFlow(false)
     val canAccessHealthRecords: StateFlow<Boolean> = _canAccessHealthRecords.asStateFlow()
+
+    private val _canAccessAppointments = MutableStateFlow(false)
+    val canAccessAppointments: StateFlow<Boolean> = _canAccessAppointments.asStateFlow()
 
     private val _linkInputId = MutableStateFlow("")
     val linkInputId: StateFlow<String> = _linkInputId.asStateFlow()
@@ -60,7 +71,7 @@ class FamilyDashboardViewModel @Inject constructor(
     }
 
     fun onLinkInputChanged(value: String) {
-        _linkInputId.value = value
+        _linkInputId.value = value.uppercase()
     }
 
     fun refreshData() {
@@ -103,6 +114,8 @@ class FamilyDashboardViewModel @Inject constructor(
     }
 
     private var dataSyncJob: Job? = null
+    private val loggedDashboardViews = mutableSetOf<String>()
+
     private fun loadSeniorData(seniorId: String) {
         dataSyncJob?.cancel()
         dataSyncJob = viewModelScope.launch {
@@ -111,75 +124,178 @@ class FamilyDashboardViewModel @Inject constructor(
             val caregiverId = currentUser.value?.id ?: familyController.currentUserId
             if (caregiverId == null || currentUser.value?.role != "FAMILY") {
                 clearLinkedSeniorData()
-                _error.value = "A caregiver account is required to view linked health information."
+                _error.value = "A family account is required to view linked health information."
                 return@launch
             }
 
-            familyController.syncSeniorData(seniorId)
-            val access = familyController.getFamilyMember(seniorId, caregiverId)
-            if (access == null) {
-                clearLinkedSeniorData()
-                _error.value = "Caregiver access is no longer active. Ask the senior to link your account again."
-                return@launch
-            }
-            _canAccessPrescriptions.value = access.canAccessPrescriptions
-            _canAccessHealthRecords.value = access.canAccessMessages
-
-            val senior = familyController.loadSeniorProfile(seniorId)
-            if (senior != null) {
-                _seniorUser.value = senior
-                _error.value = null
-
-                // Load records via controller
-                if (access.canAccessMessages) {
-                    launch {
-                        familyController.getSeniorRecords(seniorId).collectLatest { list ->
-                            _records.value = list
+            familyController.loadSeniorProfile(seniorId)
+                .onSuccess { senior ->
+                    val access = familyController.getFamilyMember(seniorId, caregiverId)
+                    if (access == null) {
+                        clearLinkedSeniorData()
+                        _error.value = "Family access is no longer active. Ask the senior to link your account again."
+                        return@onSuccess
+                    }
+                    _seniorUser.value = senior
+                    _error.value = null
+                    if (loggedDashboardViews.add(seniorId)) {
+                        launch {
+                            familyController.logFamilyActivity(
+                                seniorId = seniorId,
+                                activityType = "DASHBOARD_VIEW"
+                            )
+                                .onFailure {
+                                    android.util.Log.e(
+                                        "FamilyDashboardVM",
+                                        "Failed to record Family dashboard activity",
+                                        it
+                                    )
+                                }
                         }
                     }
-                } else {
-                    _records.value = emptyList()
-                }
 
-                // Load meds via controller
-                if (access.canAccessPrescriptions) {
                     launch {
-                        familyController.getSeniorMedications(seniorId).collectLatest { list ->
-                            _medications.value = list
-                        }
-                    }
-                } else {
-                    _medications.value = emptyList()
-                }
+                        familyController.observeFamilyAccess(seniorId, caregiverId)
+                            .catch { failure ->
+                                if (failure is CancellationException) throw failure
+                                familyController.clearLocalSeniorRecords(seniorId)
+                                familyController.clearLocalSeniorMedications(seniorId)
+                                familyController.clearLocalSeniorAppointments(seniorId)
+                                clearLinkedSeniorData()
+                                _error.value = failure.message
+                                    ?: "Could not keep Family access in sync. Refresh and try again."
+                            }
+                            .collectLatest { latestAccess ->
+                                if (latestAccess == null) {
+                                    familyController.clearLocalSeniorRecords(seniorId)
+                                    familyController.clearLocalSeniorMedications(seniorId)
+                                    familyController.clearLocalSeniorAppointments(seniorId)
+                                    clearLinkedSeniorData()
+                                    _error.value = "Family access is no longer active. Ask the senior to link your account again."
+                                    return@collectLatest
+                                }
 
-                // Load appointments via controller
-                launch {
-                    familyController.getSeniorAppointments(seniorId).collectLatest { list ->
-                        _appointments.value = list
+                                _canAccessPrescriptions.value = latestAccess.canAccessPrescriptions
+                                _canAccessHealthRecords.value = latestAccess.canAccessMessages
+                                _canAccessAppointments.value = latestAccess.canAccessAppointments
+                                _error.value = null
+                                familyController.syncSeniorData(seniorId)
+
+                                coroutineScope {
+                                    if (latestAccess.canAccessMessages) {
+                                        launch {
+                                            familyController.observeSeniorRecordUpdates(seniorId)
+                                                .catch { logLiveSyncFailure("health records", it) }
+                                                .collectLatest { }
+                                        }
+                                        launch {
+                                            familyController.getSeniorRecords(seniorId).collectLatest { list ->
+                                                _records.value = list
+                                            }
+                                        }
+                                    } else {
+                                        familyController.clearLocalSeniorRecords(seniorId)
+                                        _records.value = emptyList()
+                                    }
+
+                                    if (latestAccess.canAccessPrescriptions) {
+                                        launch {
+                                            familyController.observeSeniorMedicationUpdates(seniorId)
+                                                .catch { logLiveSyncFailure("medications", it) }
+                                                .collectLatest { }
+                                        }
+                                        launch {
+                                            medicationDoseRepository.observeTakenDoseIds(
+                                                seniorId,
+                                                MedicationDoseRepository.todayDoseDate()
+                                            ).collectLatest { ids ->
+                                                _takenDoseIds.value = ids
+                                            }
+                                        }
+                                        launch {
+                                            var previous = emptyList<com.capstone.ekalinga.data.model.Medication>()
+                                            familyController.getSeniorMedications(seniorId).collectLatest { list ->
+                                                _medications.value = list
+                                                familyController.reconcileMissedDoseChecks(
+                                                    seniorId,
+                                                    previous,
+                                                    list,
+                                                    canAccessPrescriptions = true
+                                                )
+                                                previous = list
+                                            }
+                                        }
+                                    } else {
+                                        familyController.reconcileMissedDoseChecks(
+                                            seniorId,
+                                            _medications.value,
+                                            emptyList(),
+                                            canAccessPrescriptions = false
+                                        )
+                                        familyController.clearLocalSeniorMedications(seniorId)
+                                        _medications.value = emptyList()
+                                        _takenDoseIds.value = emptySet()
+                                    }
+
+                                    if (latestAccess.canAccessAppointments) {
+                                        launch {
+                                            familyController.observeSeniorAppointmentUpdates(seniorId)
+                                                .catch { logLiveSyncFailure("appointments", it) }
+                                                .collectLatest { }
+                                        }
+                                        launch {
+                                            familyController.getSeniorAppointments(seniorId).collectLatest { list ->
+                                                _appointments.value = list
+                                            }
+                                        }
+                                    } else {
+                                        familyController.clearLocalSeniorAppointments(seniorId)
+                                        _appointments.value = emptyList()
+                                    }
+                                    _isLoading.value = false
+                                }
+                            }
                     }
                 }
-            } else {
-                clearLinkedSeniorData()
-                _error.value = "Senior Citizen account not found."
-            }
-            _isLoading.value = false
+                .onFailure { failure ->
+                    clearLinkedSeniorData()
+                    _error.value = failure.message
+                        ?: "Could not verify linked family access. Refresh and try again."
+                }
         }
+    }
+
+    private fun logLiveSyncFailure(dataType: String, error: Throwable) {
+        if (error is CancellationException) throw error
+        android.util.Log.e("FamilyDashboardVM", "Live $dataType sync stopped", error)
+        _error.value = "Live updates for $dataType are temporarily unavailable. Refresh to retry."
     }
 
     private fun clearLinkedSeniorData() {
         _seniorUser.value = null
         _records.value = emptyList()
         _medications.value = emptyList()
+        _takenDoseIds.value = emptySet()
         _appointments.value = emptyList()
         _canAccessPrescriptions.value = false
         _canAccessHealthRecords.value = false
+        _canAccessAppointments.value = false
         _isLoading.value = false
     }
+
+    fun takenDoseCount(medication: Medication, takenDoseIds: Set<String>): Int =
+        medication.timesList.count { time ->
+            MedicationDoseRepository.doseDocumentId(
+                medication.id,
+                MedicationDoseRepository.todayDoseDate(),
+                time
+            ) in takenDoseIds
+        }
 
     fun linkSenior() {
         val input = _linkInputId.value.trim()
         if (input.isEmpty()) {
-            _error.value = "Enter the Senior Citizen ID."
+            _error.value = "Enter the one-time invite code shared by the senior."
             return
         }
 
@@ -192,9 +308,9 @@ class FamilyDashboardViewModel @Inject constructor(
             _isLoading.value = true
             _error.value = null
             familyController.linkSenior(uid, input)
-                .onSuccess {
+                .onSuccess { senior ->
                     _linkInputId.value = ""
-                    loadSeniorData(input)
+                    loadSeniorData(senior.id)
                 }
                 .onFailure { error ->
                     _error.value = error.message ?: "Could not link the senior profile."

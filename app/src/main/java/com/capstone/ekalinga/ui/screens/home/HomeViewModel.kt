@@ -8,10 +8,12 @@ import com.capstone.ekalinga.data.model.Appointment
 import com.capstone.ekalinga.data.model.HealthRecord
 import com.capstone.ekalinga.data.model.Medication
 import com.capstone.ekalinga.data.model.User
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -22,7 +24,8 @@ import javax.inject.Inject
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val homeController: HomeController,
-    private val notificationController: NotificationController
+    private val notificationController: NotificationController,
+    private val medicationDoseRepository: MedicationDoseRepository
 ) : ViewModel() {
 
     val currentUser: StateFlow<User?> = homeController.currentUserProfile
@@ -32,6 +35,10 @@ class HomeViewModel @Inject constructor(
 
     private val _medications = MutableStateFlow<List<Medication>>(emptyList())
     val medications: StateFlow<List<Medication>> = _medications.asStateFlow()
+    private val _takenDoseIds = MutableStateFlow<Set<String>>(emptySet())
+    val takenDoseIds: StateFlow<Set<String>> = _takenDoseIds.asStateFlow()
+    private val _doseError = MutableStateFlow<String?>(null)
+    val doseError: StateFlow<String?> = _doseError.asStateFlow()
 
     private val _appointments = MutableStateFlow<List<Appointment>>(emptyList())
     val appointments: StateFlow<List<Appointment>> = _appointments.asStateFlow()
@@ -69,8 +76,17 @@ class HomeViewModel @Inject constructor(
     private fun observeUserAndLoadData() {
         viewModelScope.launch {
             homeController.currentUserProfile.collectLatest { user ->
-                val uid = user?.id ?: homeController.currentUserId ?: return@collectLatest
-                loadUserDataFor(uid)
+                val uid = user?.id ?: homeController.currentUserId
+                if (uid == null) {
+                    userJob?.cancel()
+                    _medications.value = emptyList()
+                    _appointments.value = emptyList()
+                    _records.value = emptyList()
+                    _takenDoseIds.value = emptySet()
+                    updateDoseCounts(emptyList(), emptySet())
+                } else {
+                    loadUserDataFor(uid)
+                }
             }
         }
     }
@@ -83,12 +99,44 @@ class HomeViewModel @Inject constructor(
             homeController.loadUserProfile(uid)
 
             launch {
+                homeController.observeMedicationUpdates(uid)
+                    .catch { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        android.util.Log.e("HomeVM", "Live medication sync stopped for $uid", error)
+                    }
+                    .collectLatest { }
+            }
+            launch {
+                homeController.observeAppointmentUpdates(uid)
+                    .catch { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        android.util.Log.e("HomeVM", "Live appointment sync stopped for $uid", error)
+                    }
+                    .collectLatest { }
+            }
+            launch {
+                homeController.observeRecordUpdates(uid)
+                    .catch { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        android.util.Log.e("HomeVM", "Live health-record sync stopped for $uid", error)
+                    }
+                    .collectLatest { }
+            }
+
+            launch {
+                medicationDoseRepository.observeTakenDoseIds(
+                    uid,
+                    MedicationDoseRepository.todayDoseDate()
+                ).collectLatest {
+                    _takenDoseIds.value = it
+                    updateDoseCounts(_medications.value, it)
+                }
+            }
+
+            launch {
                 homeController.getMedications(uid).collectLatest { list ->
                     _medications.value = list
-                    val total = list.size
-                    val taken = list.count { it.isTakenToday }
-                    medsTakenCount.value = taken
-                    totalMedsToday.value = total
+                    updateDoseCounts(list, _takenDoseIds.value)
                 }
             }
 
@@ -149,9 +197,47 @@ class HomeViewModel @Inject constructor(
     }
 
     fun toggleMedication(medication: Medication) {
+        medication.timesList.firstOrNull()?.let { markDoseTaken(medication, it) }
+    }
+
+    fun isDoseTaken(medication: Medication, scheduledTime: String): Boolean =
+        MedicationDoseRepository.doseDocumentId(
+            medication.id,
+            MedicationDoseRepository.todayDoseDate(),
+            scheduledTime
+        ) in _takenDoseIds.value
+
+    private fun updateDoseCounts(medications: List<Medication>, takenIds: Set<String>) {
+        val doses = medications
+            .filter { MedicationDoseRepository.isScheduledToday(it.frequency) }
+            .flatMap { medication ->
+                medication.timesList.ifEmpty { listOf("08:00 AM") }.map { time ->
+                    MedicationDoseRepository.doseDocumentId(
+                        medication.id,
+                        MedicationDoseRepository.todayDoseDate(),
+                        time
+                    )
+                }
+            }
+        medsTakenCount.value = doses.count { it in takenIds }
+        totalMedsToday.value = doses.size
+    }
+
+    fun markDoseTaken(medication: Medication, scheduledTime: String) {
+        val uid = homeController.currentUserId ?: currentUser.value?.id ?: return
         viewModelScope.launch {
-            homeController.toggleMedicationTaken(medication.id, !medication.isTakenToday)
+            homeController.markDoseTaken(
+                uid,
+                medication,
+                scheduledTime,
+                MedicationDoseRepository.todayDoseDate()
+            ).onFailure { error ->
+                _doseError.value = error.message
+                    ?: "Could not record this dose. Check your connection and retry."
+                android.util.Log.e("HomeVM", "Failed to record medication dose", error)
+            }.onSuccess {
+                _doseError.value = null
+            }
         }
     }
 }
-

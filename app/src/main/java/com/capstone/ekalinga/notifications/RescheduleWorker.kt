@@ -5,6 +5,7 @@ import androidx.hilt.work.HiltWorker
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.capstone.ekalinga.data.local.dao.AppointmentDao
+import com.capstone.ekalinga.data.local.dao.FamilyDao
 import com.capstone.ekalinga.data.local.dao.MedicationDao
 import com.capstone.ekalinga.data.repository.AuthRepository
 import dagger.assisted.Assisted
@@ -17,24 +18,40 @@ class RescheduleWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val medicationDao: MedicationDao,
     private val appointmentDao: AppointmentDao,
+    private val familyDao: FamilyDao,
     private val authRepository: AuthRepository,
     private val reminderScheduler: ReminderScheduler
 ) : CoroutineWorker(context, workerParams) {
 
     override suspend fun doWork(): Result {
         val uid = authRepository.currentUserId ?: return Result.success()
+        val signedInUser = authRepository.getUserProfile(uid) ?: return Result.success()
 
         // 1. Reschedule Medications
-        val meds = medicationDao.getMedicationsForUser(uid).first()
-        meds.filter { it.isNotificationEnabled }.forEach { med ->
-            med.timesList.forEach { time ->
-                reminderScheduler.scheduleMedicationReminder(
-                    medicationId = med.id + time,
-                    name = med.name,
-                    dosage = med.dosage,
-                    timeStr = time,
-                    frequency = med.frequency
-                )
+        val medicationOwnerId = if (signedInUser.role == "FAMILY") {
+            signedInUser.linkedSeniorId.takeIf { it.isNotBlank() }
+        } else {
+            uid
+        }
+        val canScheduleMissedDoseChecks = medicationOwnerId != null &&
+            (signedInUser.role != "FAMILY" ||
+                familyDao.getFamilyMember(medicationOwnerId, uid)?.canAccessPrescriptions == true)
+        if (medicationOwnerId != null && canScheduleMissedDoseChecks) {
+            val meds = medicationDao.getMedicationsForUser(medicationOwnerId).first()
+            meds.filter { it.isNotificationEnabled }.forEach { med ->
+                med.timesList.forEach { time ->
+                    if (signedInUser.role == "FAMILY") {
+                        reminderScheduler.scheduleMissedDoseCheck(medicationOwnerId, med, time)
+                    } else {
+                        reminderScheduler.scheduleMedicationReminder(
+                            medicationId = med.id + time,
+                            name = med.name,
+                            dosage = med.dosage,
+                            timeStr = time,
+                            frequency = med.frequency
+                        )
+                    }
+                }
             }
         }
 
@@ -44,7 +61,8 @@ class RescheduleWorker @AssistedInject constructor(
             reminderScheduler.scheduleAppointmentReminder(
                 appointmentId = appt.id,
                 doctorName = appt.doctorName,
-                timestamp = appt.dateTime
+                timestamp = appt.dateTime,
+                reminderMinutesBefore = appt.reminderMinutesBefore
             )
         }
 

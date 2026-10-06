@@ -19,5 +19,6 @@ data class Appointment(
     val location: String = "", // Address for maps / directions
     val status: String = "UPCOMING", // "UPCOMING" or "DONE"
     val notes: String = "",
+    val reminderMinutesBefore: Int = 30,
     val isSynced: Boolean = false
 )

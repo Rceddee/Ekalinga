@@ -5,6 +5,7 @@ import com.capstone.ekalinga.data.repository.AuthRepository
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -27,9 +28,10 @@ class AppointmentControllerTest {
     fun `parseDateInput with valid date returns correct timestamp`() {
         val dateInput = "2024-12-25 10:30 AM"
         val timestamp = appointmentController.parseDateInput(dateInput)
+        assertNotNull(timestamp)
         
         val calendar = Calendar.getInstance().apply {
-            timeInMillis = timestamp
+            timeInMillis = requireNotNull(timestamp)
         }
         
         assertEquals(2024, calendar.get(Calendar.YEAR))
@@ -38,6 +40,12 @@ class AppointmentControllerTest {
         assertEquals(10, calendar.get(Calendar.HOUR))
         assertEquals(30, calendar.get(Calendar.MINUTE))
         assertEquals(Calendar.AM, calendar.get(Calendar.AM_PM))
+    }
+
+    @Test
+    fun `parseDateInput rejects invalid dates and trailing text`() {
+        assertEquals(null, appointmentController.parseDateInput("2024-02-30 10:30 AM"))
+        assertEquals(null, appointmentController.parseDateInput("2024-12-25 10:30 AM invalid"))
     }
 
     @Test

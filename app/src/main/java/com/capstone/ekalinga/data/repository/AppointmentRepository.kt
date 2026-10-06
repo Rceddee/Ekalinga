@@ -6,6 +6,7 @@ import com.capstone.ekalinga.data.model.Appointment
 import com.capstone.ekalinga.notifications.ReminderScheduler
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -24,6 +25,48 @@ class AppointmentRepository @Inject constructor(
         return appointmentDao.getAppointmentsForUser(userId)
     }
 
+    suspend fun clearLocalAppointments(userId: String) {
+        appointmentDao.getAppointmentsSnapshotForUser(userId).forEach {
+            reminderScheduler.cancelReminder(it.id)
+        }
+        appointmentDao.clearAppointmentsForUser(userId)
+    }
+
+    fun observeRealtimeUpdates(userId: String): Flow<Unit> =
+        observeUserCollectionSnapshots(firestore, userId, "appointments").map { snapshot ->
+            val remoteIds = snapshot.documents.mapTo(mutableSetOf()) { it.id }
+            snapshot.documents.forEach { document ->
+                val appointment = document.toObject(Appointment::class.java) ?: return@forEach
+                val local = appointmentDao.getAppointmentById(document.id)
+                if (local != null && !local.isSynced && !document.metadata.hasPendingWrites()) {
+                    return@forEach
+                }
+                val hasPendingWrites = document.metadata.hasPendingWrites()
+                val incoming = appointment.copy(isSynced = !hasPendingWrites)
+                appointmentDao.insertAppointment(incoming)
+                if (incoming.status == "UPCOMING") {
+                    reminderScheduler.scheduleAppointmentReminder(
+                        appointmentId = incoming.id,
+                        doctorName = incoming.doctorName,
+                        timestamp = incoming.dateTime,
+                        reminderMinutesBefore = incoming.reminderMinutesBefore
+                    )
+                } else {
+                    reminderScheduler.cancelReminder(incoming.id)
+                }
+            }
+
+            if (!snapshot.metadata.isFromCache) {
+                appointmentDao.getAppointmentsSnapshotForUser(userId)
+                    .filter { it.isSynced && it.id !in remoteIds }
+                    .forEach { appointment ->
+                        appointmentDao.deleteAppointmentById(appointment.id)
+                        reminderScheduler.cancelReminder(appointment.id)
+                    }
+            }
+            Unit
+        }
+
     suspend fun addAppointment(
         userId: String,
         doctorName: String,
@@ -31,8 +74,12 @@ class AppointmentRepository @Inject constructor(
         clinicLocation: String,
         dateTime: Long,
         notes: String,
+        reminderMinutesBefore: Int = 30,
         status: String = "UPCOMING"
     ): Result<Appointment> {
+        if (userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("A signed-in user is required to save an appointment."))
+        }
         val date = Date(dateTime)
         val dayFormat = SimpleDateFormat("dd", Locale.getDefault())
         val monthFormat = SimpleDateFormat("MMM", Locale.getDefault())
@@ -54,17 +101,24 @@ class AppointmentRepository @Inject constructor(
             location = clinicLocation,
             status = status,
             notes = notes,
+            reminderMinutesBefore = reminderMinutesBefore,
             isSynced = false
         )
 
-        // Save locally
-        appointmentDao.insertAppointment(appointment)
+        try {
+            appointmentDao.insertAppointment(appointment)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("AppointmentRepo", "Failed to save appointment locally for user $userId", e)
+            return Result.failure(e)
+        }
 
         // Schedule reminder
         reminderScheduler.scheduleAppointmentReminder(
             appointmentId = appointment.id,
             doctorName = appointment.doctorName,
-            timestamp = appointment.dateTime
+            timestamp = appointment.dateTime,
+            reminderMinutesBefore = appointment.reminderMinutesBefore
         )
 
         // Sync with Firestore
@@ -155,7 +209,8 @@ class AppointmentRepository @Inject constructor(
                         reminderScheduler.scheduleAppointmentReminder(
                             appointmentId = appointment.id,
                             doctorName = appointment.doctorName,
-                            timestamp = appointment.dateTime
+                            timestamp = appointment.dateTime,
+                            reminderMinutesBefore = appointment.reminderMinutesBefore
                         )
                     } else {
                         reminderScheduler.cancelReminder(appointment.id)

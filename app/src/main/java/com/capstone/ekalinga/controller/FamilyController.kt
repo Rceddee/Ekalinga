@@ -10,11 +10,15 @@ import com.capstone.ekalinga.data.model.User
 import com.capstone.ekalinga.data.repository.AppointmentRepository
 import com.capstone.ekalinga.data.repository.AuthRepository
 import com.capstone.ekalinga.data.repository.FamilyRepository
+import com.capstone.ekalinga.data.repository.FamilyInvite
+import com.capstone.ekalinga.data.repository.FamilyInviteRepository
 import com.capstone.ekalinga.data.repository.HealthRecordRepository
 import com.capstone.ekalinga.data.repository.MedicationRepository
-import com.capstone.ekalinga.data.repository.PrescriptionRepository
+import com.capstone.ekalinga.notifications.ReminderScheduler
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -24,8 +28,9 @@ class FamilyController @Inject constructor(
     private val recordRepository: HealthRecordRepository,
     private val medicationRepository: MedicationRepository,
     private val appointmentRepository: AppointmentRepository,
-    private val prescriptionRepository: PrescriptionRepository,
     private val familyRepository: FamilyRepository,
+    private val familyInviteRepository: FamilyInviteRepository,
+    private val reminderScheduler: ReminderScheduler
 ) {
     val currentUserId: String?
         get() = authRepository.currentUserId
@@ -40,16 +45,39 @@ class FamilyController @Inject constructor(
     suspend fun getFamilyMember(seniorId: String, memberId: String): FamilyMember? =
         familyRepository.getFamilyMember(seniorId, memberId)
 
+    fun observeFamilyAccess(seniorId: String, familyId: String): Flow<FamilyMember?> =
+        familyRepository.observeFamilyMember(seniorId, familyId).onEach { access ->
+            if (access == null) {
+                familyRepository.removeFamilyMemberLocally(familyId, seniorId)
+            } else {
+                familyRepository.cacheFamilyMember(access)
+            }
+        }
+
     fun getFamilyNotifications(seniorId: String): Flow<List<FamilyNotification>> {
         return familyRepository.getFamilyNotifications(seniorId)
     }
 
-    suspend fun syncFamilyMembers(seniorId: String): Result<Unit> {
-        return familyRepository.syncFamilyMembers(seniorId)
+    fun observeFamilyNotificationUpdates(seniorId: String): Flow<Unit> =
+        familyRepository.observeFamilyNotificationUpdates(seniorId)
+
+    suspend fun logFamilyActivity(
+        seniorId: String,
+        activityType: String,
+        itemName: String = ""
+    ): Result<Unit> {
+        val familyUserId = currentUserId
+            ?: return Result.failure(IllegalStateException("Sign in again to record Family activity."))
+        val familyUser = currentUserProfile.value
+            ?: return Result.failure(IllegalStateException("Your Family profile could not be verified."))
+        if (familyUser.role != "FAMILY" || familyUser.linkedSeniorId != seniorId) {
+            return Result.failure(IllegalStateException("Family activity can only be recorded for your linked senior."))
+        }
+        return familyRepository.logFamilyActivity(seniorId, familyUserId, activityType, itemName)
     }
 
-    suspend fun addFamilyMember(member: FamilyMember): Result<FamilyMember> {
-        return familyRepository.addFamilyMember(member)
+    suspend fun syncFamilyMembers(seniorId: String): Result<Unit> {
+        return familyRepository.syncFamilyMembers(seniorId)
     }
 
     suspend fun updateFamilyMember(member: FamilyMember): Result<Unit> {
@@ -57,9 +85,9 @@ class FamilyController @Inject constructor(
     }
 
     suspend fun deleteFamilyMember(id: String, seniorId: String): Result<Unit> {
-        val deleteResult = familyRepository.deleteFamilyMember(id, seniorId)
-        if (deleteResult.isFailure) return deleteResult
-        return authRepository.clearLinkedSeniorIfMatches(id, seniorId)
+        return familyInviteRepository.revokeMember(seniorId, id).mapCatching {
+            familyRepository.removeFamilyMemberLocally(id, seniorId)
+        }
     }
 
     suspend fun getLinkedSeniorId(userId: String): String? {
@@ -67,8 +95,30 @@ class FamilyController @Inject constructor(
         return currentUser?.linkedSeniorId?.takeIf { it.isNotEmpty() }
     }
 
-    suspend fun loadSeniorProfile(seniorId: String): User? {
-        return authRepository.getUserProfile(seniorId)
+    suspend fun loadSeniorProfile(seniorId: String): Result<User> {
+        val caregiverId = currentUserId
+            ?: return Result.failure(IllegalStateException("Sign in again to view family access."))
+        return familyInviteRepository.getLinkedSeniorSummary(seniorId, caregiverId).mapCatching { summary ->
+            familyRepository.cacheFamilyMember(summary.access)
+            summary.senior
+        }
+    }
+
+    suspend fun createFamilyInvite(
+        canAccessSOS: Boolean,
+        canAccessPrescriptions: Boolean,
+        canAccessMessages: Boolean,
+        canAccessAppointments: Boolean
+    ): Result<FamilyInvite> {
+        val senior = currentUserProfile.value
+            ?: return Result.failure(IllegalStateException("Sign in again before creating an invite."))
+        return familyInviteRepository.createInvite(
+            senior,
+            canAccessSOS,
+            canAccessPrescriptions,
+            canAccessMessages,
+            canAccessAppointments
+        )
     }
 
     fun getSeniorRecords(seniorId: String): Flow<List<HealthRecord>> {
@@ -83,6 +133,54 @@ class FamilyController @Inject constructor(
         return appointmentRepository.getAppointments(seniorId)
     }
 
+    fun observeSeniorRecordUpdates(seniorId: String): Flow<Unit> =
+        recordRepository.observeRealtimeUpdates(seniorId)
+
+    fun observeSeniorMedicationUpdates(seniorId: String): Flow<Unit> =
+        medicationRepository.observeRealtimeUpdates(seniorId, scheduleLocalReminders = false)
+
+    fun observeSeniorAppointmentUpdates(seniorId: String): Flow<Unit> =
+        appointmentRepository.observeRealtimeUpdates(seniorId)
+
+    suspend fun clearLocalSeniorRecords(seniorId: String) =
+        recordRepository.clearLocalRecords(seniorId)
+
+    suspend fun clearLocalSeniorMedications(seniorId: String) =
+        medicationRepository.clearLocalMedications(seniorId)
+
+    suspend fun clearLocalSeniorAppointments(seniorId: String) =
+        appointmentRepository.clearLocalAppointments(seniorId)
+
+    fun reconcileMissedDoseChecks(
+        seniorId: String,
+        previous: List<Medication>,
+        current: List<Medication>,
+        canAccessPrescriptions: Boolean
+    ) {
+        val activeDoseKeys = if (canAccessPrescriptions) {
+            current.filter { it.isNotificationEnabled }
+                .flatMap { medication ->
+                    medication.timesList.map { time -> "${medication.id}|$time" }
+                }.toSet()
+        } else {
+            emptySet()
+        }
+        previous.forEach { medication ->
+            medication.timesList.forEach { time ->
+                if ("${medication.id}|$time" !in activeDoseKeys) {
+                    reminderScheduler.cancelMissedDoseCheck(seniorId, medication.id, time)
+                }
+            }
+        }
+        if (canAccessPrescriptions) {
+            current.filter { it.isNotificationEnabled }.forEach { medication ->
+                medication.timesList.forEach { time ->
+                    reminderScheduler.scheduleMissedDoseCheck(seniorId, medication, time)
+                }
+            }
+        }
+    }
+
     suspend fun syncSeniorData(seniorId: String) {
         try {
             val caregiverId = currentUserId ?: return
@@ -91,89 +189,48 @@ class FamilyController @Inject constructor(
                 Log.w("FamilyController", "Refusing to sync data for an unlinked senior")
                 return
             }
-            familyRepository.syncFamilyMembers(seniorId).getOrThrow()
             val existingAccess = familyRepository.getFamilyMember(seniorId, caregiverId) ?: return
-            ensureCaregiverPresence(caregiverId, seniorId, existingAccess)
-            val access = familyRepository.getFamilyMember(seniorId, caregiverId) ?: return
+            val access = existingAccess
             if (access.canAccessMessages) recordRepository.syncRecords(seniorId)
             if (access.canAccessPrescriptions) {
-                medicationRepository.syncMedications(seniorId)
-                prescriptionRepository.syncPrescriptions(seniorId)
+                medicationRepository.syncMedications(seniorId, scheduleLocalReminders = false)
             }
-            appointmentRepository.syncAppointments(seniorId)
+            medicationRepository.getMedications(seniorId).first().forEach { medication ->
+                medication.timesList.forEach { time ->
+                    if (access.canAccessPrescriptions && medication.isNotificationEnabled) {
+                        reminderScheduler.scheduleMissedDoseCheck(seniorId, medication, time)
+                    } else {
+                        reminderScheduler.cancelMissedDoseCheck(seniorId, medication.id, time)
+                    }
+                }
+            }
+            if (access.canAccessAppointments) appointmentRepository.syncAppointments(seniorId)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("FamilyController", "Failed to sync linked senior data", e)
         }
     }
 
-    private suspend fun ensureCaregiverPresence(
-        caregiverId: String,
-        seniorId: String,
-        existingMember: FamilyMember
-    ) {
-        try {
-            val caregiverProfile = authRepository.getUserProfile(caregiverId) ?: return
-            if (caregiverProfile.role != "FAMILY" || caregiverProfile.linkedSeniorId != seniorId) return
-            val memberRecord = existingMember.copy(
-                name = caregiverProfile.name,
-                lastActive = "Active now",
-                avatarInitials = caregiverProfile.name.split(" ")
-                    .mapNotNull { it.firstOrNull()?.uppercaseChar()?.toString() }
-                    .take(2)
-                    .joinToString("")
-            )
-            familyRepository.addFamilyMember(memberRecord).getOrThrow()
-        } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
-            Log.e("FamilyController", "Failed to ensure caregiver presence: ${e.message}")
+    suspend fun linkSenior(familyUserId: String, inviteCode: String): Result<User> {
+        if (inviteCode.isBlank()) {
+            return Result.failure(IllegalArgumentException("Enter the one-time invite code."))
         }
-    }
-
-    suspend fun linkSenior(familyUserId: String, seniorId: String): Result<User> {
-        if (seniorId.isBlank()) {
-            return Result.failure(IllegalArgumentException("Enter the Senior Citizen ID."))
-        }
-        val familyUser = authRepository.getUserProfile(familyUserId)
-            ?: return Result.failure(IllegalStateException("Caregiver profile could not be loaded."))
+        val familyUser = authRepository.getUserProfileResult(familyUserId.trim())
+            .getOrElse {
+                return Result.failure(
+                    IllegalStateException("Could not verify your family account. Check your connection and try again.", it)
+                )
+            }
+            ?: return Result.failure(IllegalStateException("Family profile could not be loaded."))
         if (familyUser.role != "FAMILY") {
-            return Result.failure(IllegalStateException("Only caregiver accounts can link a senior profile."))
-        }
-        if (familyUser.linkedSeniorId.isNotBlank() && familyUser.linkedSeniorId != seniorId) {
-            return Result.failure(IllegalStateException("Unlink the current senior profile before linking another one."))
+            return Result.failure(IllegalStateException("Only family accounts can link a senior profile."))
         }
 
-        val senior = authRepository.getUserProfile(seniorId)
-            ?: return Result.failure(IllegalArgumentException("Senior Citizen account not found."))
-        if (senior.role != "SENIOR") {
-            return Result.failure(IllegalArgumentException("That ID does not belong to a Senior account."))
+        return familyInviteRepository.redeemInvite(familyUser, inviteCode.trim()).mapCatching { linked ->
+            familyRepository.cacheFamilyMember(linked.access)
+            authRepository.refreshUserProfile()
+            linked.senior
         }
-
-        val memberRecord = FamilyMember(
-            id = familyUserId,
-            seniorUserId = seniorId,
-            name = familyUser.name,
-            relationship = "Family Caregiver",
-            phoneNumber = "",
-            accessLevel = "Full Access",
-            avatarInitials = familyUser.name.split(" ")
-                .mapNotNull { it.firstOrNull()?.uppercaseChar()?.toString() }
-                .take(2)
-                .joinToString(""),
-            lastActive = "Linked just now"
-        )
-        val memberResult = familyRepository.addFamilyMember(memberRecord)
-        if (memberResult.isFailure) return Result.failure(
-            memberResult.exceptionOrNull() ?: IllegalStateException("Caregiver link could not be saved.")
-        )
-
-        val profileResult = authRepository.updateLinkedSeniorId(familyUserId, seniorId)
-        if (profileResult.isFailure) {
-            familyRepository.deleteFamilyMember(familyUserId, seniorId)
-            return Result.failure(
-                profileResult.exceptionOrNull() ?: IllegalStateException("Caregiver profile could not be linked.")
-            )
-        }
-        return Result.success(senior)
     }
+
 }

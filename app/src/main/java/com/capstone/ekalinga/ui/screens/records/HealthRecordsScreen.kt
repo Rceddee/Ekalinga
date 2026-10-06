@@ -134,11 +134,7 @@ fun HealthRecordsScreen(
                                 .fillMaxWidth()
                                 .padding(18.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Box(
                                         modifier = Modifier
@@ -155,22 +151,28 @@ fun HealthRecordsScreen(
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
-                                    Column {
-                                        Text(
-                                            text = "Digital Health Records",
-                                            fontSize = 17.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = Color(0xFF172722)
-                                        )
-                                        Text(
-                                            text = "${records.size} documents & lab results stored",
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF4E5D55)
-                                        )
-                                    }
+                                    Text(
+                                        text = "Digital Health Records",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF172722)
+                                    )
                                 }
+                            }
 
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${records.size} documents & lab results stored",
+                                    modifier = Modifier.weight(1f),
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF4E5D55)
+                                )
                                 Button(
                                     onClick = { navController.navigate(Screen.AddRecord.route) },
                                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),

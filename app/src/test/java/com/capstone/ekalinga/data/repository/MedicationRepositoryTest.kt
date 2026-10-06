@@ -16,6 +16,7 @@ import io.mockk.runs
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -77,6 +78,58 @@ class MedicationRepositoryTest {
         assertFalse(result.isSuccess)
         coVerify { medicationDao.updateMedication(match { !it.isSynced && it.name == "Updated offline" }) }
         coVerify(exactly = 0) { medicationDao.updateMedication(match { it.isSynced }) }
+    }
+
+    @Test
+    fun `addMedication stores locally when remote sync is unavailable`() = runTest {
+        configureFirestoreWrite(Tasks.forException<Void>(IllegalStateException("offline")))
+        coEvery { medicationDao.insertMedication(any()) } just runs
+
+        val result = repository.addMedication(
+            userId = "user-1",
+            name = "Medication",
+            dosage = "10 mg",
+            frequency = "Mon-Sun",
+            timesList = listOf("08:00 AM")
+        )
+
+        assertTrue(result.isSuccess)
+        assertFalse(result.getOrThrow().isSynced)
+        assertEquals("user-1", result.getOrThrow().userId)
+        coVerify { medicationDao.insertMedication(match { it.userId == "user-1" && !it.isSynced }) }
+        verify { reminderScheduler.scheduleMedicationReminder(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { medicationDao.insertMedication(match { it.isSynced }) }
+    }
+
+    @Test
+    fun `addMedication fails without writing when user ID is blank`() = runTest {
+        val result = repository.addMedication(
+            userId = " ",
+            name = "Medication",
+            dosage = "10 mg",
+            frequency = "Mon-Sun",
+            timesList = emptyList()
+        )
+
+        assertTrue(result.isFailure)
+        coVerify(exactly = 0) { medicationDao.insertMedication(any()) }
+    }
+
+    @Test
+    fun `addMedication reports local storage failures`() = runTest {
+        coEvery { medicationDao.insertMedication(any()) } throws IllegalStateException("database unavailable")
+
+        val result = repository.addMedication(
+            userId = "user-1",
+            name = "Medication",
+            dosage = "10 mg",
+            frequency = "Mon-Sun",
+            timesList = emptyList()
+        )
+
+        assertTrue(result.isFailure)
+        assertEquals("database unavailable", result.exceptionOrNull()?.message)
+        verify(exactly = 0) { reminderScheduler.scheduleMedicationReminder(any(), any(), any(), any(), any()) }
     }
 
     private fun configureFirestoreWrite(task: com.google.android.gms.tasks.Task<Void>): DocumentReference {

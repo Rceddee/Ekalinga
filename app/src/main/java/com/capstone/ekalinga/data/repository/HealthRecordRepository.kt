@@ -7,6 +7,7 @@ import com.capstone.ekalinga.data.model.HealthRecord
 import com.capstone.ekalinga.data.remote.CloudinaryHelper
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
@@ -25,6 +26,32 @@ class HealthRecordRepository @Inject constructor(
         return healthRecordDao.getRecordsForUser(userId)
     }
 
+    suspend fun clearLocalRecords(userId: String) {
+        healthRecordDao.clearRecordsForUser(userId)
+    }
+
+    fun observeRealtimeUpdates(userId: String): Flow<Unit> =
+        observeUserCollectionSnapshots(firestore, userId, "healthRecords").map { snapshot ->
+            val remoteIds = snapshot.documents.mapTo(mutableSetOf()) { it.id }
+            snapshot.documents.forEach { document ->
+                val record = document.toObject(HealthRecord::class.java) ?: return@forEach
+                val local = healthRecordDao.getRecordById(document.id)
+                if (local != null && !local.isSynced && !document.metadata.hasPendingWrites()) {
+                    return@forEach
+                }
+                healthRecordDao.insertRecord(
+                    record.copy(isSynced = !document.metadata.hasPendingWrites())
+                )
+            }
+
+            if (!snapshot.metadata.isFromCache) {
+                healthRecordDao.getRecordsSnapshotForUser(userId)
+                    .filter { it.isSynced && it.id !in remoteIds }
+                    .forEach { healthRecordDao.deleteRecordById(it.id) }
+            }
+            Unit
+        }
+
     suspend fun addRecord(
         userId: String,
         type: String,
@@ -39,6 +66,9 @@ class HealthRecordRepository @Inject constructor(
         fileType: String? = null,
         uploadedBy: String? = null
     ): Result<HealthRecord> {
+        if (userId.isBlank()) {
+            return Result.failure(IllegalArgumentException("A signed-in user is required to save a health record."))
+        }
         val dateFormat = SimpleDateFormat("MMM dd, yyyy", Locale.getDefault())
         val record = HealthRecord(
             id = UUID.randomUUID().toString(),
@@ -59,8 +89,13 @@ class HealthRecordRepository @Inject constructor(
             isSynced = false
         )
 
-        // Save locally first
-        healthRecordDao.insertRecord(record)
+        try {
+            healthRecordDao.insertRecord(record)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e("HealthRecordRepo", "Failed to save record locally for user $userId", e)
+            return Result.failure(e)
+        }
 
         // Try to sync with Firestore
         return try {

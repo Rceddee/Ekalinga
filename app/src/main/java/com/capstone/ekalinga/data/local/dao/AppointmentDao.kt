@@ -15,6 +15,9 @@ interface AppointmentDao {
     @Query("SELECT * FROM appointments WHERE id = :id LIMIT 1")
     suspend fun getAppointmentById(id: String): Appointment?
 
+    @Query("SELECT * FROM appointments WHERE userId = :userId")
+    suspend fun getAppointmentsSnapshotForUser(userId: String): List<Appointment>
+
     @Query("SELECT * FROM appointments WHERE userId = :userId AND isSynced = 0")
     suspend fun getUnsyncedAppointmentsForUser(userId: String): List<Appointment>
 

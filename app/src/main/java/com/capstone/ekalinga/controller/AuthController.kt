@@ -36,8 +36,7 @@ class AuthController @Inject constructor(
         email: String,
         password: String,
         name: String,
-        role: String = "SENIOR",
-        linkedSeniorId: String = ""
+        role: String = "SENIOR"
     ): Result<User> {
         if (email.isBlank() || password.isBlank() || name.isBlank()) {
             return Result.failure(IllegalArgumentException("All fields are required"))
@@ -46,8 +45,7 @@ class AuthController @Inject constructor(
             email = email.trim(),
             password = password,
             name = name.trim(),
-            role = role,
-            linkedSeniorId = linkedSeniorId.trim()
+            role = role
         )
     }
 }

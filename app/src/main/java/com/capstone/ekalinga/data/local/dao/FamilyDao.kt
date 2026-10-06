@@ -46,9 +46,21 @@ interface FamilyDao {
     @Query("SELECT * FROM family_notifications WHERE seniorUserId = :seniorId ORDER BY timestamp DESC")
     fun getFamilyNotifications(seniorId: String): Flow<List<FamilyNotification>>
 
+    @Query("DELETE FROM family_notifications WHERE seniorUserId = :seniorId")
+    suspend fun deleteFamilyNotificationsForSenior(seniorId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotification(notification: FamilyNotification)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotifications(notifications: List<FamilyNotification>)
+
+    @Transaction
+    suspend fun replaceFamilyNotificationsForSenior(
+        seniorId: String,
+        notifications: List<FamilyNotification>
+    ) {
+        deleteFamilyNotificationsForSenior(seniorId)
+        if (notifications.isNotEmpty()) insertNotifications(notifications)
+    }
 }

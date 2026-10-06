@@ -29,9 +29,6 @@ class AuthViewModel @Inject constructor(
     private val _role = MutableStateFlow("SENIOR") // "SENIOR" or "FAMILY"
     val role: StateFlow<String> = _role.asStateFlow()
 
-    private val _linkedSeniorId = MutableStateFlow("")
-    val linkedSeniorId: StateFlow<String> = _linkedSeniorId.asStateFlow()
-
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
@@ -45,8 +42,6 @@ class AuthViewModel @Inject constructor(
     fun onPasswordChanged(value: String) { _password.value = value }
     fun onNameChanged(value: String) { _name.value = value }
     fun onRoleChanged(value: String) { _role.value = value }
-    fun onLinkedSeniorIdChanged(value: String) { _linkedSeniorId.value = value }
-
     fun login() {
         viewModelScope.launch {
             try {
@@ -80,8 +75,7 @@ class AuthViewModel @Inject constructor(
                     email = _email.value,
                     password = _password.value,
                     name = _name.value,
-                    role = _role.value,
-                    linkedSeniorId = _linkedSeniorId.value
+                    role = _role.value
                 )
                     .onSuccess { user ->
                         if (user.role == "FAMILY") {

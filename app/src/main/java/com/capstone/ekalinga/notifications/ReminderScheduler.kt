@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.Log
 import com.capstone.ekalinga.data.model.Medication
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Calendar
 import java.util.Locale
@@ -90,15 +91,141 @@ class ReminderScheduler @Inject constructor(
         }
     }
 
+    fun scheduleMissedDoseCheck(seniorUid: String, medication: Medication, timeStr: String) {
+        if (seniorUid.isBlank() || medication.id.isBlank()) return
+        val requestCode = missedDoseRequestCode(seniorUid, medication.id, timeStr)
+        val due = nextDoseOccurrence(timeStr, medication.frequency, medication.startDate)
+        if (due.timeInMillis < medication.startDate || due.timeInMillis > medication.endDate) {
+            cancelMissedDoseCheck(seniorUid, medication.id, timeStr)
+            return
+        }
+        val doseDate = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            .format(due.time)
+        val doseId = MedicationDoseRepository.doseDocumentId(medication.id, doseDate, timeStr)
+        val alarmAt = due.timeInMillis + MISSED_DOSE_GRACE_MILLIS
+        if (alarmAt <= System.currentTimeMillis()) {
+            cancelMissedDoseCheck(seniorUid, medication.id, timeStr)
+            return
+        }
+
+        val intent = Intent(context, ReminderReceiver::class.java).apply {
+            action = ACTION_MISSED_DOSE
+            putExtra(EXTRA_MISSED_DOSE, true)
+            putExtra("seniorUid", seniorUid)
+            putExtra("doseId", doseId)
+            putExtra("medicationId", medication.id)
+            putExtra("medicationName", medication.name)
+            putExtra("scheduledTime", timeStr)
+            putExtra("frequency", medication.frequency)
+            putExtra("startDate", medication.startDate)
+            putExtra("endDate", medication.endDate)
+            putExtra("id", doseId.hashCode())
+        }
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, alarmAt, pendingIntent)
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, alarmAt, pendingIntent)
+            }
+            Log.d("ReminderScheduler", "Scheduled missed-dose check for ${medication.name} at $alarmAt")
+        } catch (e: Exception) {
+            Log.e("ReminderScheduler", "Could not schedule missed-dose check for ${medication.name}", e)
+        }
+    }
+
+    fun cancelMissedDoseCheck(seniorUid: String, medicationId: String, timeStr: String) {
+        val pendingIntent = PendingIntent.getBroadcast(
+            context,
+            missedDoseRequestCode(seniorUid, medicationId, timeStr),
+            Intent(context, ReminderReceiver::class.java).apply {
+                action = ACTION_MISSED_DOSE
+            },
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        alarmManager.cancel(pendingIntent)
+        pendingIntent.cancel()
+    }
+
+    private fun missedDoseRequestCode(seniorUid: String, medicationId: String, timeStr: String): Int =
+        "$seniorUid|$medicationId|$timeStr".hashCode()
+
+    private fun nextDoseOccurrence(timeStr: String, frequency: String, startDate: Long): Calendar {
+        val now = System.currentTimeMillis()
+        val lowerBound = maxOf(now, startDate)
+        val time = parseTimeToCalendar(timeStr)
+        val activeDays = parseDaysOfWeek(frequency)
+        val start = Calendar.getInstance().apply { timeInMillis = lowerBound }
+        for (offset in 0..7) {
+            val candidate = (start.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, offset)
+                set(Calendar.HOUR_OF_DAY, time.get(Calendar.HOUR_OF_DAY))
+                set(Calendar.MINUTE, time.get(Calendar.MINUTE))
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (activeDays.contains(candidate.get(Calendar.DAY_OF_WEEK)) &&
+                candidate.timeInMillis >= startDate &&
+                candidate.timeInMillis + MISSED_DOSE_GRACE_MILLIS > now
+            ) {
+                return candidate
+            }
+        }
+        return (start.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 8) }
+    }
+
+    fun scheduleNextMissedDoseCheck(intent: Intent) {
+        val seniorUid = intent.getStringExtra("seniorUid") ?: return
+        val medicationId = intent.getStringExtra("medicationId") ?: return
+        val name = intent.getStringExtra("medicationName") ?: return
+        val time = intent.getStringExtra("scheduledTime") ?: return
+        val frequency = intent.getStringExtra("frequency") ?: "Daily"
+        val startDate = intent.getLongExtra("startDate", 0L)
+        val endDate = intent.getLongExtra("endDate", Long.MAX_VALUE)
+        val medication = Medication(
+            id = medicationId,
+            userId = seniorUid,
+            name = name,
+            frequency = frequency,
+            timesCsv = time,
+            startDate = startDate,
+            endDate = endDate
+        )
+        scheduleMissedDoseCheck(seniorUid, medication, time)
+    }
+
     fun scheduleAppointmentReminder(
         appointmentId: String,
         doctorName: String,
-        timestamp: Long
+        timestamp: Long,
+        reminderMinutesBefore: Int = 30
     ) {
+        if (reminderMinutesBefore <= 0) {
+            cancelReminder(appointmentId)
+            return
+        }
+        val reminderTime = timestamp - reminderMinutesBefore * 60_000L
+        if (reminderTime <= System.currentTimeMillis()) {
+            cancelReminder(appointmentId)
+            Log.i("ReminderScheduler", "Reminder time has passed for appointment $appointmentId")
+            return
+        }
+        val reminderLabel = when {
+            reminderMinutesBefore % (24 * 60) == 0 ->
+                "${reminderMinutesBefore / (24 * 60)} day${if (reminderMinutesBefore == 24 * 60) "" else "s"}"
+            reminderMinutesBefore % 60 == 0 ->
+                "${reminderMinutesBefore / 60} hour${if (reminderMinutesBefore == 60) "" else "s"}"
+            else -> "$reminderMinutesBefore minutes"
+        }
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = "com.capstone.ekalinga.ACTION_REMINDER"
             putExtra("title", "Upcoming Appointment")
-            putExtra("message", "Consultation with $doctorName in 30 minutes")
+            putExtra("message", "Consultation with $doctorName in $reminderLabel")
             putExtra("id", appointmentId.hashCode())
         }
 
@@ -109,36 +236,31 @@ class ReminderScheduler @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Schedule 30 minutes before
-        val reminderTime = timestamp - (30 * 60 * 1000)
-
-        if (reminderTime > System.currentTimeMillis()) {
-            try {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    if (alarmManager.canScheduleExactAlarms()) {
-                        alarmManager.setExactAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            reminderTime,
-                            pendingIntent
-                        )
-                    } else {
-                        alarmManager.setAndAllowWhileIdle(
-                            AlarmManager.RTC_WAKEUP,
-                            reminderTime,
-                            pendingIntent
-                        )
-                    }
-                } else {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                if (alarmManager.canScheduleExactAlarms()) {
                     alarmManager.setExactAndAllowWhileIdle(
                         AlarmManager.RTC_WAKEUP,
                         reminderTime,
                         pendingIntent
                     )
+                } else {
+                    alarmManager.setAndAllowWhileIdle(
+                        AlarmManager.RTC_WAKEUP,
+                        reminderTime,
+                        pendingIntent
+                    )
                 }
-                Log.d("ReminderScheduler", "Scheduled appointment reminder for $doctorName at $reminderTime")
-            } catch (e: Exception) {
-                Log.e("ReminderScheduler", "Error scheduling appointment alarm: ${e.message}")
+            } else {
+                alarmManager.setExactAndAllowWhileIdle(
+                    AlarmManager.RTC_WAKEUP,
+                    reminderTime,
+                    pendingIntent
+                )
             }
+            Log.d("ReminderScheduler", "Scheduled appointment reminder for $doctorName at $reminderTime")
+        } catch (e: Exception) {
+            Log.e("ReminderScheduler", "Error scheduling appointment alarm: ${e.message}")
         }
     }
 
@@ -264,5 +386,11 @@ class ReminderScheduler @Inject constructor(
             return calendar
         }
         return calendar
+    }
+
+    companion object {
+        const val ACTION_MISSED_DOSE = "com.capstone.ekalinga.ACTION_MISSED_DOSE"
+        const val EXTRA_MISSED_DOSE = "missedDoseAlert"
+        const val MISSED_DOSE_GRACE_MILLIS = 15 * 60 * 1000L
     }
 }

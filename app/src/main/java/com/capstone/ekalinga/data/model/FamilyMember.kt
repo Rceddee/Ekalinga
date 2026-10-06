@@ -16,5 +16,6 @@ data class FamilyMember(
     val canAccessSOS: Boolean = true,
     val canAccessPrescriptions: Boolean = true,
     val canAccessMessages: Boolean = false,
+    val canAccessAppointments: Boolean = false,
     val isPrimary: Boolean = false
 )

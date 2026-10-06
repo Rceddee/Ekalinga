@@ -11,27 +11,35 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
+import android.widget.Toast
 import com.capstone.ekalinga.ui.components.GradientButton
 import com.capstone.ekalinga.ui.theme.LightPrimary
 import java.text.SimpleDateFormat
@@ -45,18 +53,32 @@ fun AddAppointmentScreen(
     modifier: Modifier = Modifier,
     viewModel: AppointmentViewModel = hiltViewModel()
 ) {
+    val context = LocalContext.current
     val doctorName by viewModel.doctorName.collectAsState()
     val specialization by viewModel.specialization.collectAsState()
     val clinicLocation by viewModel.clinicLocation.collectAsState()
     val notes by viewModel.notes.collectAsState()
     val dateInput by viewModel.dateInput.collectAsState()
+    val reminderMinutesBefore by viewModel.reminderMinutesBefore.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val isSeniorTargeted = viewModel.isSeniorTargeted
+    var reminderMenuExpanded by remember { mutableStateOf(false) }
+    val reminderOptions = listOf(
+        0 to "No reminder",
+        15 to "15 minutes before",
+        30 to "30 minutes before",
+        60 to "1 hour before",
+        1440 to "1 day before"
+    )
 
     LaunchedEffect(key1 = true) {
         viewModel.appointmentEvents.collect { event ->
             when (event) {
                 is AppointmentEvent.AddedSuccess -> {
                     navController.popBackStack()
+                }
+                is AppointmentEvent.SaveFailure -> {
+                    Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -66,7 +88,9 @@ fun AddAppointmentScreen(
     LaunchedEffect(key1 = dateInput) {
         if (dateInput.isEmpty()) {
             val sdf = SimpleDateFormat("yyyy-MM-dd hh:mm a", Locale.getDefault())
-            viewModel.onDateInputChanged(sdf.format(Date()))
+            viewModel.onDateInputChanged(
+                sdf.format(Date(System.currentTimeMillis() + 60 * 60 * 1000))
+            )
         }
     }
 
@@ -92,6 +116,14 @@ fun AddAppointmentScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (isSeniorTargeted) {
+                Text(
+                    text = "This appointment will be saved to the linked senior's account.",
+                    color = LightPrimary,
+                    fontSize = 14.sp,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                )
+            }
             OutlinedTextField(
                 value = doctorName,
                 onValueChange = { viewModel.onDoctorNameChanged(it) },
@@ -137,6 +169,38 @@ fun AddAppointmentScreen(
                 ),
                 modifier = Modifier.fillMaxWidth()
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Remind me",
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF4E5D55)
+                )
+                androidx.compose.foundation.layout.Box {
+                    OutlinedButton(
+                        onClick = { reminderMenuExpanded = true },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(reminderOptions.first { it.first == reminderMinutesBefore }.second)
+                    }
+                    DropdownMenu(
+                        expanded = reminderMenuExpanded,
+                        onDismissRequest = { reminderMenuExpanded = false }
+                    ) {
+                        reminderOptions.forEach { (minutes, label) ->
+                            DropdownMenuItem(
+                                text = { Text(label) },
+                                onClick = {
+                                    viewModel.onReminderMinutesBeforeChanged(minutes)
+                                    reminderMenuExpanded = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.height(16.dp))
 

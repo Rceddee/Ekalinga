@@ -1,6 +1,7 @@
 package com.capstone.ekalinga.ui.screens.prescriptions
 
 import android.net.Uri
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.capstone.ekalinga.controller.PrescriptionController
@@ -11,7 +12,10 @@ import com.capstone.ekalinga.ui.screens.ocr.PrescriptionAnalyzer
 import com.capstone.ekalinga.ui.screens.ocr.PrescriptionOcrResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -23,6 +27,9 @@ class PrescriptionsViewModel @Inject constructor(
     private val notificationController: NotificationController,
     private val prescriptionAnalyzer: PrescriptionAnalyzer
 ) : ViewModel() {
+
+    private val _deleteErrors = MutableSharedFlow<String>()
+    val deleteErrors: SharedFlow<String> = _deleteErrors.asSharedFlow()
 
     val currentUser: StateFlow<User?> = prescriptionController.currentUserProfile
 
@@ -86,7 +93,8 @@ class PrescriptionsViewModel @Inject constructor(
         instructions: String = "",
         rawOcrText: String = ""
     ): Result<Prescription> {
-        val uid = prescriptionController.currentUserId ?: currentUser.value?.id ?: "senior_user"
+        val uid = prescriptionController.currentUserId ?: currentUser.value?.id
+            ?: return Result.failure(IllegalStateException("Sign in again before saving a prescription."))
         val sdf = java.text.SimpleDateFormat("MMM dd, yyyy", java.util.Locale.getDefault())
         val dateFormatted = sdf.format(java.util.Date())
 
@@ -103,9 +111,18 @@ class PrescriptionsViewModel @Inject constructor(
     }
 
     fun deletePrescription(id: String) {
-        val uid = prescriptionController.currentUserId ?: currentUser.value?.id ?: "senior_user"
+        val uid = prescriptionController.currentUserId ?: currentUser.value?.id
         viewModelScope.launch {
-            prescriptionController.deletePrescription(uid, id)
+            if (uid.isNullOrBlank()) {
+                _deleteErrors.emit("Sign in again before deleting a prescription.")
+                return@launch
+            }
+            prescriptionController.deletePrescription(uid, id).onFailure { error ->
+                Log.e("PrescriptionsVM", "Failed to delete prescription $id", error)
+                _deleteErrors.emit(
+                    error.message ?: "Prescription could not be deleted. Check your connection and try again."
+                )
+            }
         }
     }
 }

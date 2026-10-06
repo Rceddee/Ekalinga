@@ -3,13 +3,16 @@ package com.capstone.ekalinga.ui.screens.medication
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import com.capstone.ekalinga.controller.MedicationController
+import com.capstone.ekalinga.controller.FamilyController
 import com.capstone.ekalinga.controller.NotificationController
 import com.capstone.ekalinga.data.model.Medication
 import com.capstone.ekalinga.data.model.User
 import com.capstone.ekalinga.data.remote.RxNormCandidate
 import com.capstone.ekalinga.data.remote.RxNormClient
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import com.capstone.ekalinga.ui.screens.ocr.PrescriptionAnalyzer
 import com.capstone.ekalinga.ui.screens.ocr.PrescriptionOcrResult
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,15 +31,22 @@ import javax.inject.Inject
 class MedicationViewModel @Inject constructor(
     private val medicationController: MedicationController,
     private val notificationController: NotificationController,
+    private val familyController: FamilyController,
     private val reminderScheduler: com.capstone.ekalinga.notifications.ReminderScheduler,
     private val prescriptionAnalyzer: PrescriptionAnalyzer,
-    private val rxNormClient: RxNormClient
+    private val rxNormClient: RxNormClient,
+    private val savedStateHandle: SavedStateHandle,
+    private val medicationDoseRepository: MedicationDoseRepository
 ) : ViewModel() {
 
     val currentUser: StateFlow<User?> = medicationController.currentUserProfile
 
     private val _medications = MutableStateFlow<List<Medication>>(emptyList())
     val medications: StateFlow<List<Medication>> = _medications.asStateFlow()
+    private val _takenDoseIds = MutableStateFlow<Set<String>>(emptySet())
+    val takenDoseIds: StateFlow<Set<String>> = _takenDoseIds.asStateFlow()
+    private val _doseError = MutableStateFlow<String?>(null)
+    val doseError: StateFlow<String?> = _doseError.asStateFlow()
 
     private val _selectedTabIndex = MutableStateFlow(0) // 0: Today's Schedule, 1: Medication Inventory
     val selectedTabIndex: StateFlow<Int> = _selectedTabIndex.asStateFlow()
@@ -99,6 +109,14 @@ class MedicationViewModel @Inject constructor(
                 val uid = user?.id ?: medicationController.currentUserId
                 if (uid != null) {
                     loadMedicationsFor(uid)
+                    launch {
+                        medicationDoseRepository.observeTakenDoseIds(
+                            uid,
+                            MedicationDoseRepository.todayDoseDate()
+                        ).collectLatest { takenIds ->
+                            _takenDoseIds.value = takenIds
+                        }
+                    }
                     
                     // Observe unread notifications
                     launch {
@@ -141,8 +159,35 @@ class MedicationViewModel @Inject constructor(
         prescriptionAnalyzer.analyze(text, imageUri)
 
     fun toggleMedication(medication: Medication) {
+        medication.timesList.firstOrNull()?.let { markDoseTaken(medication, it) }
+    }
+
+    fun isDoseTaken(medication: Medication, scheduledTime: String): Boolean =
+        MedicationDoseRepository.doseDocumentId(
+            medication.id,
+            MedicationDoseRepository.todayDoseDate(),
+            scheduledTime
+        ) in _takenDoseIds.value
+
+    fun markDoseTaken(medication: Medication, scheduledTime: String) {
+        val uid = medicationController.currentUserId ?: currentUser.value?.id
+        if (uid.isNullOrBlank()) {
+            _doseError.value = "Sign in again before recording a dose."
+            return
+        }
+        if (isDoseTaken(medication, scheduledTime)) return
         viewModelScope.launch {
-            medicationController.toggleMedicationTaken(medication.id, !medication.isTakenToday)
+            medicationDoseRepository.markDoseTaken(
+                uid,
+                medication,
+                scheduledTime,
+                MedicationDoseRepository.todayDoseDate()
+            ).onFailure { error ->
+                Log.e("MedicationVM", "Failed to record dose for ${medication.name}", error)
+                _doseError.value = error.message ?: "Could not record this dose. Check your connection and retry."
+            }.onSuccess {
+                _doseError.value = null
+            }
         }
     }
 
@@ -314,63 +359,104 @@ class MedicationViewModel @Inject constructor(
     }
 
     fun saveMedication() {
-        val uid = medicationController.currentUserId ?: currentUser.value?.id ?: "senior_user"
-
         viewModelScope.launch {
-            _isLoading.value = true
-            val colorTag = when {
-                _dosage.value.contains("500") -> "Teal"
-                _dosage.value.contains("5") -> "Yellow"
-                _dosage.value.contains("10") -> "Purple"
-                _dosage.value.contains("81") -> "Blue"
-                else -> "Teal"
-            }
             val existing = _editingMedication.value
-            if (existing == null) {
-                medicationController.addMedication(
-                    userId = uid,
-                    name = _name.value,
-                    rxCui = _rxCui.value,
-                    dosage = _dosage.value,
-                    frequency = _frequency.value,
-                    timesList = _addedTimes.value,
-                    timePeriod = _timePeriod.value,
-                    quantityRemaining = _initialStock.value,
-                    lowStockThreshold = 10,
-                    refillByDate = "Refill in 30 days",
-                    colorTag = colorTag
-                ).onSuccess {
-                    _medicationEvents.emit(MedicationEvent.MedicationAddedSuccess)
-                }.onFailure { error ->
-                    Log.e("MedicationVM", "Medication save failed", error)
-                    _medicationEvents.emit(MedicationEvent.MedicationSaveFailure("Medication could not be saved. Please try again."))
-                }
-            } else {
-                val updated = existing.copy(
-                    name = _name.value.trim(),
-                    rxCui = _rxCui.value,
-                    dosage = _dosage.value.trim(),
-                    frequency = _frequency.value,
-                    timesCsv = _addedTimes.value.joinToString(","),
-                    timePeriod = _timePeriod.value,
-                    quantityRemaining = _initialStock.value,
-                    colorTag = colorTag,
-                    isSynced = false
+            val targetUserId = savedStateHandle.get<String>("targetUserId")?.takeIf(String::isNotBlank)
+            val uid = targetUserId ?: medicationController.currentUserId
+                ?: currentUser.value?.id?.takeIf { it.isNotBlank() }
+            if (existing == null && uid == null) {
+                _medicationEvents.emit(
+                    MedicationEvent.MedicationSaveFailure("Sign in again before saving a medication.")
                 )
-                medicationController.updateMedication(updated).onSuccess {
-                    _editingMedication.value = updated
-                    _medicationEvents.emit(MedicationEvent.MedicationUpdatedSuccess)
-                }.onFailure { error ->
-                    Log.e("MedicationVM", "Medication update partially failed", error)
-                    _medicationEvents.emit(MedicationEvent.MedicationSaveFailure("Saved on this device, but could not sync the update to your account. Check your connection and retry."))
-                }
+                return@launch
             }
-            _isLoading.value = false
+
+            _isLoading.value = true
+            try {
+                val colorTag = when {
+                    _dosage.value.contains("500") -> "Teal"
+                    _dosage.value.contains("5") -> "Yellow"
+                    _dosage.value.contains("10") -> "Purple"
+                    _dosage.value.contains("81") -> "Blue"
+                    else -> "Teal"
+                }
+                if (existing == null) {
+                    medicationController.addMedication(
+                        userId = requireNotNull(uid),
+                        name = _name.value,
+                        rxCui = _rxCui.value,
+                        dosage = _dosage.value,
+                        frequency = _frequency.value,
+                        timesList = _addedTimes.value,
+                        timePeriod = _timePeriod.value,
+                        quantityRemaining = _initialStock.value,
+                        lowStockThreshold = 10,
+                        refillByDate = "Refill in 30 days",
+                        colorTag = colorTag
+                    ).onSuccess {
+                        if (targetUserId != null) {
+                            familyController.logFamilyActivity(
+                                seniorId = targetUserId,
+                                activityType = "MEDICATION_ADDED",
+                                itemName = _name.value.trim()
+                            ).onFailure {
+                                Log.e("MedicationVM", "Medication saved, but Family activity could not be logged", it)
+                            }
+                        }
+                        _medicationEvents.emit(MedicationEvent.MedicationAddedSuccess)
+                    }.onFailure { error ->
+                        Log.e("MedicationVM", "Medication save failed", error)
+                        _medicationEvents.emit(MedicationEvent.MedicationSaveFailure("Medication could not be saved. Please try again."))
+                    }
+                } else {
+                    val updated = existing.copy(
+                        name = _name.value.trim(),
+                        rxCui = _rxCui.value,
+                        dosage = _dosage.value.trim(),
+                        frequency = _frequency.value,
+                        timesCsv = _addedTimes.value.joinToString(","),
+                        timePeriod = _timePeriod.value,
+                        quantityRemaining = _initialStock.value,
+                        colorTag = colorTag,
+                        isSynced = false
+                    )
+                    medicationController.updateMedication(updated).onSuccess {
+                        if (targetUserId != null) {
+                            familyController.logFamilyActivity(
+                                seniorId = targetUserId,
+                                activityType = "MEDICATION_UPDATED",
+                                itemName = _name.value.trim()
+                            ).onFailure {
+                                Log.e("MedicationVM", "Medication updated, but Family activity could not be logged", it)
+                            }
+                        }
+                        _editingMedication.value = updated
+                        _medicationEvents.emit(MedicationEvent.MedicationUpdatedSuccess)
+                    }.onFailure { error ->
+                        Log.e("MedicationVM", "Medication update partially failed", error)
+                        _medicationEvents.emit(MedicationEvent.MedicationSaveFailure("Saved on this device, but could not sync the update to your account. Check your connection and retry."))
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.e("MedicationVM", "Unexpected medication save failure", error)
+                _medicationEvents.emit(
+                    MedicationEvent.MedicationSaveFailure("Medication could not be saved. Please try again.")
+                )
+            } finally {
+                _isLoading.value = false
+            }
         }
     }
 
     fun deleteMedication(medicationId: String) {
-        val uid = medicationController.currentUserId ?: currentUser.value?.id ?: "senior_user"
+        val uid = medicationController.currentUserId
+            ?: currentUser.value?.id?.takeIf { it.isNotBlank() }
+        if (uid == null) {
+            Log.e("MedicationVM", "Cannot delete medication without an authenticated user")
+            return
+        }
         viewModelScope.launch {
             medicationController.deleteMedication(uid, medicationId)
         }

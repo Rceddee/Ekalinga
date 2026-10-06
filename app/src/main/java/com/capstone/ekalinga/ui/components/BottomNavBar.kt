@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,8 +44,6 @@ import com.capstone.ekalinga.ui.theme.MedicalBorder
 import com.capstone.ekalinga.ui.theme.MedicalEmergencyRed
 import com.capstone.ekalinga.ui.theme.MedicalRedLight
 import com.capstone.ekalinga.ui.theme.MedicalSubtext
-import com.capstone.ekalinga.ui.theme.MedicalTeal
-import com.capstone.ekalinga.ui.theme.MedicalTealLight
 
 /**
  * Robust navigation handler for bottom bar tabs that guarantees
@@ -107,9 +106,9 @@ fun BottomNavBar(
     )
 
     Surface(
-        color = Color.White,
-        tonalElevation = 2.dp,
-        shadowElevation = 10.dp,
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 3.dp,
+        shadowElevation = 14.dp,
         modifier = modifier
             .fillMaxWidth()
             .border(
@@ -122,7 +121,7 @@ fun BottomNavBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(vertical = 6.dp, horizontal = 4.dp),
+                .padding(vertical = 8.dp, horizontal = 4.dp),
             horizontalArrangement = Arrangement.SpaceAround,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -134,19 +133,19 @@ fun BottomNavBar(
                 val itemBg = when {
                     item.isEmergency && selected -> MedicalRedLight
                     item.isEmergency -> Color.Transparent
-                    selected -> MedicalTealLight
+                    selected -> MaterialTheme.colorScheme.primaryContainer
                     else -> Color.Transparent
                 }
 
                 val iconColor = when {
                     item.isEmergency -> MedicalEmergencyRed
-                    selected -> MedicalTeal
+                    selected -> MaterialTheme.colorScheme.primary
                     else -> MedicalSubtext
                 }
 
                 val textColor = when {
                     item.isEmergency -> MedicalEmergencyRed
-                    selected -> MedicalTeal
+                    selected -> MaterialTheme.colorScheme.primary
                     else -> MedicalSubtext
                 }
 
@@ -155,8 +154,8 @@ fun BottomNavBar(
                     verticalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .height(58.dp)
-                        .clip(RoundedCornerShape(12.dp))
+                        .height(60.dp)
+                        .clip(RoundedCornerShape(16.dp))
                         .background(itemBg)
                         .clickable(
                             interactionSource = interactionSource,

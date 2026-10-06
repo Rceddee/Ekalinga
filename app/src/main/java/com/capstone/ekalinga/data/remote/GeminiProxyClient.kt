@@ -93,7 +93,14 @@ class GeminiProxyClient @Inject constructor(
                 }.orEmpty()
 
                 if (status !in 200..299) {
-                    throw IOException("The AI service returned HTTP $status.")
+                    val serviceMessage = try {
+                        JSONObject(responseBody).optString("error").takeIf(String::isNotBlank)
+                    } catch (_: org.json.JSONException) {
+                        null
+                    }
+                    val message = serviceMessage?.take(240)
+                        ?: "The AI service returned HTTP $status."
+                    throw IOException(message)
                 }
 
                 JSONObject(responseBody).optString("text")

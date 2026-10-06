@@ -4,6 +4,7 @@ import com.capstone.ekalinga.data.model.Medication
 import com.capstone.ekalinga.data.model.User
 import com.capstone.ekalinga.data.repository.AuthRepository
 import com.capstone.ekalinga.data.repository.MedicationRepository
+import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import javax.inject.Inject
@@ -12,6 +13,7 @@ import javax.inject.Singleton
 @Singleton
 class MedicationController @Inject constructor(
     private val medicationRepository: MedicationRepository,
+    private val medicationDoseRepository: MedicationDoseRepository,
     private val authRepository: AuthRepository,
 ) {
     val currentUserId: String?
@@ -69,6 +71,17 @@ class MedicationController @Inject constructor(
     suspend fun toggleMedicationTaken(medicationId: String, isTaken: Boolean): Result<Unit> {
         return medicationRepository.toggleMedicationTaken(medicationId, isTaken)
     }
+
+    fun observeTakenDoseIds(userId: String, doseDate: String): Flow<Set<String>> =
+        medicationDoseRepository.observeTakenDoseIds(userId, doseDate)
+
+    suspend fun markDoseTaken(
+        userId: String,
+        medication: Medication,
+        scheduledTime: String,
+        doseDate: String
+    ): Result<Unit> =
+        medicationDoseRepository.markDoseTaken(userId, medication, scheduledTime, doseDate)
 
     suspend fun updateMedication(medication: Medication): Result<Unit> {
         return medicationRepository.updateMedication(medication)

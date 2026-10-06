@@ -474,7 +474,7 @@ fun SOSScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "Add family members, caregivers, or doctors who should receive your emergency alerts.",
+                                    text = "Add family members or doctors who should receive your emergency alerts.",
                                     fontSize = 13.sp,
                                     color = Color(0xFF68766F),
                                     textAlign = TextAlign.Center

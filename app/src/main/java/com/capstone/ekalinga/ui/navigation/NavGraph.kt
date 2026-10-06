@@ -104,7 +104,7 @@ fun NavGraph(
             MedicationScreen(navController = navController)
         }
         composable(
-            route = "${Screen.AddMedication.route}?medicationId={medicationId}&prefill={prefill}&prescriptionSetupIndex={prescriptionSetupIndex}",
+            route = "${Screen.AddMedication.route}?medicationId={medicationId}&prefill={prefill}&prescriptionSetupIndex={prescriptionSetupIndex}&targetUserId={targetUserId}",
             arguments = listOf(
                 navArgument("medicationId") {
                     type = NavType.StringType
@@ -119,6 +119,10 @@ fun NavGraph(
                 navArgument("prescriptionSetupIndex") {
                     type = NavType.IntType
                     defaultValue = -1
+                },
+                navArgument("targetUserId") {
+                    type = NavType.StringType
+                    defaultValue = ""
                 }
             )
         ) {
@@ -136,7 +140,15 @@ fun NavGraph(
         composable(Screen.Appointments.route) {
             AppointmentScreen(navController = navController)
         }
-        composable(Screen.AddAppointment.route) {
+        composable(
+            route = "${Screen.AddAppointment.route}?targetUserId={targetUserId}",
+            arguments = listOf(
+                navArgument("targetUserId") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) {
             AddAppointmentScreen(navController = navController)
         }
         composable(Screen.FamilyAccess.route) {
