@@ -1,0 +1,16 @@
+.gradle/
+**/build/
+local.properties
+**/google-services.json
+*.jks
+*.keystore
+*.hprof
+.idea/
+.kotlin/
+.artifacts/
+**/node_modules/
+**/.wrangler/
+.env
+.env.*
+npm-debug.log*
+.DS_Store

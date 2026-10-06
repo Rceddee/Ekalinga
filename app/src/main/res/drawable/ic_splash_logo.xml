@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="160dp"
+    android:height="160dp"
+    android:viewportWidth="160"
+    android:viewportHeight="160">
+
+    <!-- Outer Concentric Sonar Pulse Rings -->
+    <path
+        android:strokeColor="#2DD4BF"
+        android:strokeAlpha="0.35"
+        android:strokeWidth="2"
+        android:pathData="M80,30 A50,50 0 1 0 80,130 A50,50 0 1 0 80,30 Z" />
+
+    <path
+        android:strokeColor="#00BFA5"
+        android:strokeAlpha="0.65"
+        android:strokeWidth="1.5"
+        android:pathData="M80,38 A42,42 0 1 0 80,122 A42,42 0 1 0 80,38 Z" />
+
+    <!-- Rounded Luxury Emblem Container -->
+    <path
+        android:fillColor="#00BFA5"
+        android:pathData="M60,46 H100 A16,16 0 0 1 116,62 V102 A16,16 0 0 1 100,118 H60 A16,16 0 0 1 44,102 V62 A16,16 0 0 1 60,46 Z" />
+
+    <!-- Emblem Highlight Border -->
+    <path
+        android:strokeColor="#FFFFFF"
+        android:strokeAlpha="0.5"
+        android:strokeWidth="1.5"
+        android:pathData="M60,46 H100 A16,16 0 0 1 116,62 V102 A16,16 0 0 1 100,118 H60 A16,16 0 0 1 44,102 V62 A16,16 0 0 1 60,46 Z" />
+
+    <!-- Pure White Cardiac Heart -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M80,103 L78,101.2 C68,92.1 61.5,86 61.5,78 C61.5,71.5 66.5,66.5 73,66.5 C76.6,66.5 80,68.2 80,70 C80,68.2 83.4,66.5 87,66.5 C93.5,66.5 98.5,71.5 98.5,78 C98.5,86 92,92.1 82,101.2 Z" />
+
+    <!-- Deep Teal ECG Pulse Wave through Heart -->
+    <path
+        android:strokeColor="#004D40"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M56,82 L67,82 L72,72 L77,91 L82,76 L86,85 L90,82 L104,82" />
+</vector>

@@ -1,0 +1,53 @@
+package com.capstone.ekalinga.notifications
+
+import android.content.Context
+import androidx.hilt.work.HiltWorker
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.capstone.ekalinga.data.local.dao.AppointmentDao
+import com.capstone.ekalinga.data.local.dao.MedicationDao
+import com.capstone.ekalinga.data.repository.AuthRepository
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import kotlinx.coroutines.flow.first
+
+@HiltWorker
+class RescheduleWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted workerParams: WorkerParameters,
+    private val medicationDao: MedicationDao,
+    private val appointmentDao: AppointmentDao,
+    private val authRepository: AuthRepository,
+    private val reminderScheduler: ReminderScheduler
+) : CoroutineWorker(context, workerParams) {
+
+    override suspend fun doWork(): Result {
+        val uid = authRepository.currentUserId ?: return Result.success()
+
+        // 1. Reschedule Medications
+        val meds = medicationDao.getMedicationsForUser(uid).first()
+        meds.filter { it.isNotificationEnabled }.forEach { med ->
+            med.timesList.forEach { time ->
+                reminderScheduler.scheduleMedicationReminder(
+                    medicationId = med.id + time,
+                    name = med.name,
+                    dosage = med.dosage,
+                    timeStr = time,
+                    frequency = med.frequency
+                )
+            }
+        }
+
+        // 2. Reschedule Appointments
+        val appointments = appointmentDao.getAppointmentsForUser(uid).first()
+        appointments.filter { it.status == "UPCOMING" }.forEach { appt ->
+            reminderScheduler.scheduleAppointmentReminder(
+                appointmentId = appt.id,
+                doctorName = appt.doctorName,
+                timestamp = appt.dateTime
+            )
+        }
+
+        return Result.success()
+    }
+}

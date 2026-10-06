@@ -1,0 +1,221 @@
+package com.capstone.ekalinga.data.repository
+
+import android.util.Log
+import com.capstone.ekalinga.data.local.dao.MedicationDao
+import com.capstone.ekalinga.data.model.Medication
+import com.capstone.ekalinga.notifications.ReminderScheduler
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+@Singleton
+class MedicationRepository @Inject constructor(
+    private val medicationDao: MedicationDao,
+    private val firestore: FirebaseFirestore,
+    private val reminderScheduler: ReminderScheduler
+) {
+    fun getMedications(userId: String): Flow<List<Medication>> {
+        return medicationDao.getMedicationsForUser(userId)
+    }
+
+    suspend fun getMedicationById(medicationId: String): Medication? =
+        medicationDao.getMedicationById(medicationId)
+
+    suspend fun syncMedications(userId: String): Result<Unit> {
+        return try {
+            medicationDao.getUnsyncedMedicationsForUser(userId).forEach { medication ->
+                firestore.collection("users")
+                    .document(userId)
+                    .collection("medications")
+                    .document(medication.id)
+                    .set(medication.copy(isSynced = true))
+                    .await()
+                medicationDao.updateMedication(medication.copy(isSynced = true))
+            }
+
+            val snapshot = firestore.collection("users")
+                .document(userId)
+                .collection("medications")
+                .get()
+                .await()
+
+            val remoteMedications = snapshot.toObjects(Medication::class.java)
+            if (remoteMedications.isNotEmpty()) {
+                medicationDao.insertMedications(remoteMedications.map { it.copy(isSynced = true) })
+                reminderScheduler.scheduleAllMedications(remoteMedications)
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addMedication(
+        userId: String,
+        name: String,
+        dosage: String,
+        frequency: String,
+        timesList: List<String>,
+        timePeriod: String = "Morning",
+        quantityRemaining: Int = 30,
+        lowStockThreshold: Int = 10,
+        refillByDate: String = "Refill in 30 days",
+        colorTag: String = "Teal",
+        startDate: Long = System.currentTimeMillis(),
+        endDate: Long = System.currentTimeMillis() + (30L * 24 * 60 * 60 * 1000),
+        rxCui: String = ""
+    ): Result<Medication> {
+        val timesCsv = timesList.joinToString(",")
+        val medication = Medication(
+            id = UUID.randomUUID().toString(),
+            userId = userId,
+            name = name,
+            rxCui = rxCui,
+            dosage = dosage,
+            frequency = frequency,
+            timesCsv = timesCsv,
+            timePeriod = timePeriod,
+            isTakenToday = false,
+            quantityRemaining = quantityRemaining,
+            lowStockThreshold = lowStockThreshold,
+            refillByDate = refillByDate,
+            colorTag = colorTag,
+            startDate = startDate,
+            endDate = endDate,
+            isNotificationEnabled = true,
+            isSynced = false
+        )
+
+        // Save locally first
+        medicationDao.insertMedication(medication)
+
+        // Schedule reminders
+        medication.timesList.forEach { time ->
+            reminderScheduler.scheduleMedicationReminder(
+                medicationId = medication.id + time, // Unique ID per time slot
+                name = medication.name,
+                dosage = medication.dosage,
+                timeStr = time,
+                frequency = medication.frequency
+            )
+        }
+
+        // Sync with Firestore
+        return try {
+            firestore.collection("users")
+                .document(userId)
+                .collection("medications")
+                .document(medication.id)
+                .set(medication.copy(isSynced = true))
+                .await()
+
+            val syncedMed = medication.copy(isSynced = true)
+            medicationDao.insertMedication(syncedMed)
+            Result.success(syncedMed)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("MedicationRepo", "Firestore Sync Failed for user $userId: ${e.message}", e)
+            Result.success(medication)
+        }
+    }
+
+    suspend fun toggleMedicationTaken(medicationId: String, isTaken: Boolean): Result<Unit> {
+        val med = medicationDao.getMedicationById(medicationId) ?: return Result.failure(Exception("Medication not found"))
+        
+        // Accurate inventory logic:
+        // 1. Only deduct if isTaken is true and it wasn't already marked as taken today (if it's a single dose)
+        // 2. OR if multi-dose, we should ideally track which dose. 
+        // For now, let's keep it simple: if toggle to TRUE, deduct 1. If toggle to FALSE, add 1.
+        
+        val newQuantity = if (isTaken) {
+            (med.quantityRemaining - 1).coerceAtLeast(0)
+        } else {
+            med.quantityRemaining + 1
+        }
+        
+        val updatedMed = med.copy(
+            isTakenToday = isTaken,
+            quantityRemaining = newQuantity,
+            lastTakenTimestamp = if (isTaken) System.currentTimeMillis() else med.lastTakenTimestamp,
+            isSynced = false
+        )
+        
+        medicationDao.insertMedication(updatedMed)
+        
+        // Sync with Firestore
+        try {
+            firestore.collection("users")
+                .document(updatedMed.userId)
+                .collection("medications")
+                .document(updatedMed.id)
+                .set(updatedMed.copy(isSynced = true))
+                .await()
+            medicationDao.insertMedication(updatedMed.copy(isSynced = true))
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("MedicationRepo", "Sync failed: ${e.message}")
+        }
+
+        return Result.success(Unit)
+    }
+
+    suspend fun updateMedication(medication: Medication): Result<Unit> {
+        val previous = medicationDao.getMedicationById(medication.id)
+            ?: return Result.failure(IllegalArgumentException("Medication not found"))
+        val unsyncedMedication = medication.copy(isSynced = false)
+        medicationDao.updateMedication(unsyncedMedication)
+
+        (previous.timesList - medication.timesList.toSet()).forEach { time ->
+            reminderScheduler.cancelReminder(medication.id + time)
+        }
+        medication.timesList.forEach { time ->
+            reminderScheduler.scheduleMedicationReminder(
+                medicationId = medication.id + time,
+                name = medication.name,
+                dosage = medication.dosage,
+                timeStr = time,
+                frequency = medication.frequency
+            )
+        }
+
+        return try {
+            firestore.collection("users")
+                .document(medication.userId)
+                .collection("medications")
+                .document(medication.id)
+                .set(medication.copy(isSynced = true))
+                .await()
+            medicationDao.updateMedication(medication.copy(isSynced = true))
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("MedicationRepo", "Update sync failed for medication ${medication.id}", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMedication(userId: String, medicationId: String): Result<Unit> {
+        return try {
+            firestore.collection("users")
+                .document(userId)
+                .collection("medications")
+                .document(medicationId)
+                .delete()
+                .await()
+            val med = medicationDao.getMedicationById(medicationId)
+            medicationDao.deleteMedicationById(medicationId)
+            med?.timesList?.forEach { time ->
+                reminderScheduler.cancelReminder(medicationId + time)
+            }
+            Result.success(Unit)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.e("MedicationRepo", "Failed to delete medication $medicationId for user $userId", e)
+            Result.failure(e)
+        }
+    }
+}
