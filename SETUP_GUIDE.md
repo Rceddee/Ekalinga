@@ -53,7 +53,9 @@ Before setting up the project, make sure you have installed:
 1. **Android Studio**: Ladybug (2024.2.1+) or latest stable version.
 2. **JDK Version**: Java 17.
 3. **Android SDK**: API Level 35 (`compileSdk = 35`, `minSdk = 26`).
-4. **Gradle**: Use the version from the included Gradle wrapper (`gradlew.bat`).
+4. **Node.js and npm**: Required for the Gemini proxy and Firestore Rules tests.
+5. **Firebase CLI**: Install with `npm install --global firebase-tools` to run the Firestore Emulator and deploy rules.
+6. **Gradle**: Use the version from the included Gradle wrapper (`gradlew.bat`).
 
 ---
 
@@ -74,6 +76,8 @@ Before setting up the project, make sure you have installed:
    Keep `local.properties` out of version control. Never put the Gemini API key in this file or in the Android build; the Worker reads it from its server-side secret.
 
 ### Step 3: Deploy the Gemini proxy
+Complete Step 4 first. Set `FIREBASE_PROJECT_ID` in `gemini-proxy/wrangler.toml` to the exact project ID shown in Firebase Console and used by `app/google-services.json`. The Worker validates Firebase ID-token issuer and audience against this value; a mismatch causes authenticated AI requests to be rejected.
+
 1. Install Node.js, then open a terminal in `gemini-proxy/`.
 2. Install the proxy dependencies and authenticate Wrangler:
    ```powershell
@@ -94,7 +98,7 @@ The Worker verifies Firebase ID tokens, applies a per-user request limit, valida
 
 ### Step 4: Set Up Firebase (`google-services.json`)
 1. Go to the [Firebase Console](https://console.firebase.google.com/).
-2. Create a new Firebase project (e.g. `E-KALINGA`).
+2. Create or select the Firebase project that will be used by this app and the Gemini proxy.
 3. Add an **Android Application** with:
    - Package Name: `com.capstone.ekalinga`
 4. Download the generated `google-services.json` file.

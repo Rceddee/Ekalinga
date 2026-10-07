@@ -14,6 +14,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -109,17 +110,28 @@ class MedicationDoseRepository @Inject constructor(
     companion object {
         private const val DOSE_LOGS = "medicationDoseLogs"
 
-        fun todayDoseDate(now: Long = System.currentTimeMillis()): String =
-            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+        fun todayDoseDate(
+            now: Long = System.currentTimeMillis(),
+            timeZoneId: String = TimeZone.getDefault().id
+        ): String =
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = resolveTimeZone(timeZoneId)
+            }.format(Date(now))
 
-        fun isScheduledToday(frequency: String, now: Long = System.currentTimeMillis()): Boolean {
+        fun isScheduledToday(
+            frequency: String,
+            now: Long = System.currentTimeMillis(),
+            timeZoneId: String = TimeZone.getDefault().id
+        ): Boolean {
             val normalized = frequency.lowercase(Locale.US).replace(" ", "")
-            val day = SimpleDateFormat("EEE", Locale.US).format(Date(now)).lowercase(Locale.US)
+            val day = SimpleDateFormat("EEE", Locale.US).apply {
+                timeZone = resolveTimeZone(timeZoneId)
+            }.format(Date(now)).lowercase(Locale.US)
             return when {
-                normalized.isBlank() || normalized.contains("daily") ||
-                    normalized.contains("everyday") || normalized == "mon-sun" -> true
-                normalized.contains("weekday") || normalized == "mon-fri" -> day !in setOf("sat", "sun")
-                normalized.contains("weekend") || normalized == "sat-sun" -> day in setOf("sat", "sun")
+                normalized.contains("daily") ||
+                    normalized.contains("everyday") || normalized.contains("mon-sun") -> true
+                normalized.contains("weekday") || normalized.contains("mon-fri") -> day !in setOf("sat", "sun")
+                normalized.contains("weekend") || normalized.contains("sat-sun") -> day in setOf("sat", "sun")
                 else -> normalized.contains(day)
             }
         }
@@ -159,5 +171,12 @@ class MedicationDoseRepository @Inject constructor(
             }
             return null
         }
+
+        private fun resolveTimeZone(timeZoneId: String): TimeZone =
+            TimeZone.getTimeZone(
+                timeZoneId.takeIf { id ->
+                    id.isNotBlank() && TimeZone.getAvailableIDs().contains(id)
+                } ?: TimeZone.getDefault().id
+            )
     }
 }

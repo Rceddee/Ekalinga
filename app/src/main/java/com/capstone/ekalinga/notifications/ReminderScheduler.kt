@@ -11,6 +11,7 @@ import com.capstone.ekalinga.data.repository.MedicationDoseRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -25,8 +26,24 @@ class ReminderScheduler @Inject constructor(
         name: String,
         dosage: String,
         timeStr: String, // e.g. "08:00 AM"
-        frequency: String = "Mon-Sun"
+        frequency: String = "Mon-Sun",
+        userId: String = "",
+        startDate: Long = 0L,
+        endDate: Long = Long.MAX_VALUE,
+        timeZoneId: String = ""
     ) {
+        val calendar = calculateNextMedicationOccurrence(
+            timeStr = timeStr,
+            frequency = frequency,
+            startDate = startDate,
+            endDate = endDate,
+            timeZoneId = timeZoneId
+        )
+        if (calendar == null) {
+            cancelReminder(medicationId)
+            return
+        }
+
         val intent = Intent(context, ReminderReceiver::class.java).apply {
             action = "com.capstone.ekalinga.ACTION_REMINDER"
             putExtra("title", "Medication Time: $name")
@@ -38,6 +55,11 @@ class ReminderScheduler @Inject constructor(
             putExtra("medicationId", medicationId)
             putExtra("timeStr", timeStr)
             putExtra("frequency", frequency)
+            putExtra("userId", userId)
+            putExtra("startDate", startDate)
+            putExtra("endDate", endDate)
+            putExtra("timeZoneId", timeZoneId)
+            putExtra("notificationType", "ALERT")
         }
 
         val pendingIntent = PendingIntent.getBroadcast(
@@ -46,8 +68,6 @@ class ReminderScheduler @Inject constructor(
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
-        val calendar = calculateNextOccurrence(timeStr, frequency)
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -78,29 +98,58 @@ class ReminderScheduler @Inject constructor(
     }
 
     fun scheduleAllMedications(medications: List<Medication>) {
-        medications.filter { it.isNotificationEnabled }.forEach { med ->
+        medications.forEach { med ->
             med.timesList.forEach { time ->
-                scheduleMedicationReminder(
-                    medicationId = med.id + time,
-                    name = med.name,
-                    dosage = med.dosage,
-                    timeStr = time,
-                    frequency = med.frequency
-                )
+                val reminderId = med.id + time
+                if (med.isNotificationEnabled) {
+                    scheduleMedicationReminder(
+                        medicationId = reminderId,
+                        name = med.name,
+                        dosage = med.dosage,
+                        timeStr = time,
+                        frequency = med.frequency,
+                        userId = med.userId,
+                        startDate = med.startDate,
+                        endDate = med.endDate,
+                        timeZoneId = med.timeZoneId
+                    )
+                } else {
+                    cancelReminder(reminderId)
+                }
             }
         }
     }
 
-    fun scheduleMissedDoseCheck(seniorUid: String, medication: Medication, timeStr: String) {
+    fun scheduleMissedDoseCheck(
+        seniorUid: String,
+        medication: Medication,
+        timeStr: String,
+        notificationUserId: String = ""
+    ) {
         if (seniorUid.isBlank() || medication.id.isBlank()) return
+        if (parseDaysOfWeek(medication.frequency).isEmpty()) {
+            cancelMissedDoseCheck(seniorUid, medication.id, timeStr)
+            return
+        }
         val requestCode = missedDoseRequestCode(seniorUid, medication.id, timeStr)
-        val due = nextDoseOccurrence(timeStr, medication.frequency, medication.startDate)
+        val due = nextDoseOccurrence(
+            timeStr,
+            medication.frequency,
+            medication.startDate,
+            medication.timeZoneId
+        ) ?: run {
+            cancelMissedDoseCheck(seniorUid, medication.id, timeStr)
+            Log.e("ReminderScheduler", "Could not schedule missed-dose check for invalid time: $timeStr")
+            return
+        }
         if (due.timeInMillis < medication.startDate || due.timeInMillis > medication.endDate) {
             cancelMissedDoseCheck(seniorUid, medication.id, timeStr)
             return
         }
-        val doseDate = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US)
-            .format(due.time)
+        val doseDateFormat = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = resolveTimeZone(medication.timeZoneId)
+        }
+        val doseDate = doseDateFormat.format(due.time)
         val doseId = MedicationDoseRepository.doseDocumentId(medication.id, doseDate, timeStr)
         val alarmAt = due.timeInMillis + MISSED_DOSE_GRACE_MILLIS
         if (alarmAt <= System.currentTimeMillis()) {
@@ -116,10 +165,13 @@ class ReminderScheduler @Inject constructor(
             putExtra("medicationId", medication.id)
             putExtra("medicationName", medication.name)
             putExtra("scheduledTime", timeStr)
+            putExtra("scheduledAt", due.timeInMillis)
             putExtra("frequency", medication.frequency)
             putExtra("startDate", medication.startDate)
             putExtra("endDate", medication.endDate)
+            putExtra("timeZoneId", medication.timeZoneId)
             putExtra("id", doseId.hashCode())
+            putExtra("notificationUserId", notificationUserId)
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -155,12 +207,18 @@ class ReminderScheduler @Inject constructor(
     private fun missedDoseRequestCode(seniorUid: String, medicationId: String, timeStr: String): Int =
         "$seniorUid|$medicationId|$timeStr".hashCode()
 
-    private fun nextDoseOccurrence(timeStr: String, frequency: String, startDate: Long): Calendar {
+    private fun nextDoseOccurrence(
+        timeStr: String,
+        frequency: String,
+        startDate: Long,
+        timeZoneId: String
+    ): Calendar? {
         val now = System.currentTimeMillis()
         val lowerBound = maxOf(now, startDate)
-        val time = parseTimeToCalendar(timeStr)
+        val timeZone = resolveTimeZone(timeZoneId)
+        val time = parseTimeToCalendar(timeStr, timeZone) ?: return null
         val activeDays = parseDaysOfWeek(frequency)
-        val start = Calendar.getInstance().apply { timeInMillis = lowerBound }
+        val start = Calendar.getInstance(timeZone).apply { timeInMillis = lowerBound }
         for (offset in 0..7) {
             val candidate = (start.clone() as Calendar).apply {
                 add(Calendar.DAY_OF_YEAR, offset)
@@ -176,7 +234,7 @@ class ReminderScheduler @Inject constructor(
                 return candidate
             }
         }
-        return (start.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 8) }
+        return null
     }
 
     fun scheduleNextMissedDoseCheck(intent: Intent) {
@@ -187,6 +245,8 @@ class ReminderScheduler @Inject constructor(
         val frequency = intent.getStringExtra("frequency") ?: "Daily"
         val startDate = intent.getLongExtra("startDate", 0L)
         val endDate = intent.getLongExtra("endDate", Long.MAX_VALUE)
+        val timeZoneId = intent.getStringExtra("timeZoneId") ?: ""
+        val notificationUserId = intent.getStringExtra("notificationUserId") ?: ""
         val medication = Medication(
             id = medicationId,
             userId = seniorUid,
@@ -194,16 +254,18 @@ class ReminderScheduler @Inject constructor(
             frequency = frequency,
             timesCsv = time,
             startDate = startDate,
-            endDate = endDate
+            endDate = endDate,
+            timeZoneId = timeZoneId
         )
-        scheduleMissedDoseCheck(seniorUid, medication, time)
+        scheduleMissedDoseCheck(seniorUid, medication, time, notificationUserId)
     }
 
     fun scheduleAppointmentReminder(
         appointmentId: String,
         doctorName: String,
         timestamp: Long,
-        reminderMinutesBefore: Int = 30
+        reminderMinutesBefore: Int = 30,
+        userId: String = ""
     ) {
         if (reminderMinutesBefore <= 0) {
             cancelReminder(appointmentId)
@@ -227,6 +289,8 @@ class ReminderScheduler @Inject constructor(
             putExtra("title", "Upcoming Appointment")
             putExtra("message", "Consultation with $doctorName in $reminderLabel")
             putExtra("id", appointmentId.hashCode())
+            putExtra("userId", userId)
+            putExtra("notificationType", "APPOINTMENT")
         }
 
         val pendingIntent = PendingIntent.getBroadcast(
@@ -281,10 +345,11 @@ class ReminderScheduler @Inject constructor(
         }
     }
 
-    fun calculateNextOccurrence(timeStr: String, frequency: String): Calendar {
-        val baseCal = parseTimeToCalendar(timeStr)
+    fun calculateNextOccurrence(timeStr: String, frequency: String): Calendar? {
+        val baseCal = parseTimeToCalendar(timeStr) ?: return null
         val now = System.currentTimeMillis()
         val activeDays = parseDaysOfWeek(frequency)
+        if (activeDays.isEmpty()) return null
 
         val target = Calendar.getInstance().apply {
             set(Calendar.HOUR_OF_DAY, baseCal.get(Calendar.HOUR_OF_DAY))
@@ -309,9 +374,67 @@ class ReminderScheduler @Inject constructor(
             }
         }
 
-        target.add(Calendar.DAY_OF_YEAR, 1)
-        return target
+        return null
     }
+
+    internal fun calculateNextMedicationOccurrence(
+        timeStr: String,
+        frequency: String,
+        startDate: Long,
+        endDate: Long,
+        timeZoneId: String = "",
+        now: Long = System.currentTimeMillis()
+    ): Calendar? {
+        if (endDate < now || endDate < startDate) return null
+
+        val timeZone = resolveTimeZone(timeZoneId)
+        val time = parseTimeToCalendar(timeStr, timeZone) ?: return null
+        val activeDays = parseDaysOfWeek(frequency)
+        if (activeDays.isEmpty()) return null
+        val firstDay = Calendar.getInstance(timeZone).apply {
+            timeInMillis = maxOf(now, startDate)
+        }
+        for (offset in 0..7) {
+            val candidate = (firstDay.clone() as Calendar).apply {
+                add(Calendar.DAY_OF_YEAR, offset)
+                set(Calendar.HOUR_OF_DAY, time.get(Calendar.HOUR_OF_DAY))
+                set(Calendar.MINUTE, time.get(Calendar.MINUTE))
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            if (activeDays.contains(candidate.get(Calendar.DAY_OF_WEEK)) &&
+                candidate.timeInMillis >= maxOf(now, startDate) &&
+                candidate.timeInMillis <= endDate
+            ) {
+                return candidate
+            }
+        }
+        return null
+    }
+
+    internal fun isActiveScheduledDose(
+        medication: Medication,
+        timeStr: String,
+        scheduledAt: Long
+    ): Boolean {
+        if (!medication.isNotificationEnabled ||
+            !medication.timesList.contains(timeStr) ||
+            scheduledAt < medication.startDate ||
+            scheduledAt > medication.endDate
+        ) {
+            return false
+        }
+        val scheduled = Calendar.getInstance(resolveTimeZone(medication.timeZoneId)).apply {
+            timeInMillis = scheduledAt
+        }
+        return parseDaysOfWeek(medication.frequency).contains(scheduled.get(Calendar.DAY_OF_WEEK))
+    }
+
+    private fun resolveTimeZone(timeZoneId: String): TimeZone =
+        TimeZone.getTimeZone(
+            timeZoneId.takeIf { id -> id.isNotBlank() && TimeZone.getAvailableIDs().contains(id) }
+                ?: TimeZone.getDefault().id
+        )
 
     private fun parseDaysOfWeek(frequency: String): Set<Int> {
         val freqLower = frequency.lowercase(Locale.ROOT).trim()
@@ -320,7 +443,9 @@ class ReminderScheduler @Inject constructor(
             Calendar.WEDNESDAY, Calendar.THURSDAY, Calendar.FRIDAY, Calendar.SATURDAY
         )
 
-        if (freqLower.isEmpty() || freqLower.contains("daily") || freqLower.contains("everyday") ||
+        if (freqLower.contains("as needed")) return emptySet()
+
+        if (freqLower.contains("daily") || freqLower.contains("everyday") ||
             freqLower.contains("mon-sun") || freqLower.contains("mon - sun") || freqLower.contains("every day")
         ) {
             return allDays
@@ -343,11 +468,13 @@ class ReminderScheduler @Inject constructor(
         if (freqLower.contains("fri")) matchedDays.add(Calendar.FRIDAY)
         if (freqLower.contains("sat")) matchedDays.add(Calendar.SATURDAY)
 
-        return if (matchedDays.isNotEmpty()) matchedDays else allDays
+        return matchedDays
     }
 
-    private fun parseTimeToCalendar(timeStr: String): Calendar {
-        val calendar = Calendar.getInstance()
+    private fun parseTimeToCalendar(
+        timeStr: String,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): Calendar? {
         val cleaned = timeStr.trim().replace("\\s+".toRegex(), " ")
         val formats = listOf(
             java.text.SimpleDateFormat("hh:mm a", Locale.US),
@@ -358,34 +485,19 @@ class ReminderScheduler @Inject constructor(
             java.text.SimpleDateFormat("H:mm", Locale.US)
         )
         for (format in formats) {
-            try {
-                val parsed = format.parse(cleaned)
-                if (parsed != null) {
-                    val temp = Calendar.getInstance().apply { time = parsed }
-                    calendar.set(Calendar.HOUR_OF_DAY, temp.get(Calendar.HOUR_OF_DAY))
-                    calendar.set(Calendar.MINUTE, temp.get(Calendar.MINUTE))
-                    calendar.set(Calendar.SECOND, 0)
-                    calendar.set(Calendar.MILLISECOND, 0)
-                    return calendar
+            format.timeZone = timeZone
+            format.isLenient = false
+            val parsePosition = java.text.ParsePosition(0)
+            val parsed = format.parse(cleaned, parsePosition)
+            if (parsed != null && parsePosition.index == cleaned.length) {
+                return Calendar.getInstance(timeZone).apply {
+                    time = parsed
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
                 }
-            } catch (_: Exception) {}
+            }
         }
-
-        // Fallback manual regex
-        val match = "(\\d{1,2}):(\\d{2})\\s*(AM|PM|am|pm)?".toRegex().find(cleaned)
-        if (match != null) {
-            var hour = match.groupValues[1].toIntOrNull() ?: 8
-            val minute = match.groupValues[2].toIntOrNull() ?: 0
-            val amPm = match.groupValues[3].uppercase(Locale.US)
-            if (amPm == "PM" && hour < 12) hour += 12
-            if (amPm == "AM" && hour == 12) hour = 0
-            calendar.set(Calendar.HOUR_OF_DAY, hour)
-            calendar.set(Calendar.MINUTE, minute)
-            calendar.set(Calendar.SECOND, 0)
-            calendar.set(Calendar.MILLISECOND, 0)
-            return calendar
-        }
-        return calendar
+        return null
     }
 
     companion object {

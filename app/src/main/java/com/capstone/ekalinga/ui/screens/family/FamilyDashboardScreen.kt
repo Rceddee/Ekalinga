@@ -113,7 +113,7 @@ fun FamilyDashboardScreen(
     val currentUser by viewModel.currentUser.collectAsState()
     val now = System.currentTimeMillis()
     val todayMedications = medications.filter {
-        MedicationDoseRepository.isScheduledToday(it.frequency, now) &&
+        MedicationDoseRepository.isScheduledToday(it.frequency, now, it.timeZoneId) &&
             now in it.startDate..it.endDate
     }
     val totalDosesToday = todayMedications.sumOf { it.timesList.size }
@@ -386,7 +386,10 @@ fun FamilyDashboardScreen(
                                 Text("No medications recorded.", color = Color.Gray, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
                             } else {
                                 medications.forEach { med ->
-                                    val scheduledToday = MedicationDoseRepository.isScheduledToday(med.frequency)
+                                    val scheduledToday = MedicationDoseRepository.isScheduledToday(
+                                        med.frequency,
+                                        timeZoneId = med.timeZoneId
+                                    )
                                     val scheduledDoseCount = med.timesList.size
                                     val takenDoseCount = viewModel.takenDoseCount(med, takenDoseIds)
                                     val allDosesTaken = scheduledDoseCount > 0 &&

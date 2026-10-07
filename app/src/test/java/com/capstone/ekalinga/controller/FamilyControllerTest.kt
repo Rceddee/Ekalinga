@@ -155,8 +155,12 @@ class FamilyControllerTest {
 
         controller.syncSeniorData("senior-1")
 
-        verify { reminderScheduler.scheduleMissedDoseCheck("senior-1", medication, "08:00 AM") }
-        verify { reminderScheduler.scheduleMissedDoseCheck("senior-1", medication, "08:00 PM") }
+        verify {
+            reminderScheduler.scheduleMissedDoseCheck("senior-1", medication, "08:00 AM", "family-1")
+        }
+        verify {
+            reminderScheduler.scheduleMissedDoseCheck("senior-1", medication, "08:00 PM", "family-1")
+        }
     }
 
     @Test
@@ -177,7 +181,9 @@ class FamilyControllerTest {
 
         verify { reminderScheduler.cancelMissedDoseCheck("senior-1", "med-1", "08:00 AM") }
         verify { reminderScheduler.cancelMissedDoseCheck("senior-1", "med-1", "08:00 PM") }
-        verify { reminderScheduler.scheduleMissedDoseCheck("senior-1", updated, "09:00 AM") }
+        verify {
+            reminderScheduler.scheduleMissedDoseCheck("senior-1", updated, "09:00 AM", "")
+        }
     }
 
     @Test

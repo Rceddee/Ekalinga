@@ -43,6 +43,7 @@ Firebase Authentication and Cloud Firestore provide account and cloud data servi
 - Android Studio with a Java 17 runtime
 - Android SDK 35; the app supports Android API 26 and later
 - Node.js and npm to test or deploy the Gemini proxy
+- Firebase CLI (`npm install --global firebase-tools`) to run the Firestore Emulator and deploy Firestore rules
 - Firebase project configuration for app development and Firebase-backed features
 - Cloudflare account access and a Gemini API key stored as a Worker secret to enable cloud AI
 
@@ -76,6 +77,8 @@ Release signing files and credentials must remain outside source control.
 ## Deploying the Gemini proxy
 
 The proxy source and deployment instructions are in [`gemini-proxy/`](./gemini-proxy/). The Worker checks Firebase ID tokens against the configured Firebase project, validates supported requests, enforces a per-user rate limit, and forwards prompts to Gemini. Store the Gemini API key using Cloudflare Worker secrets; never add it to Android `BuildConfig`, source files, command history, or Git.
+
+Before deploying the proxy, set `FIREBASE_PROJECT_ID` in `gemini-proxy/wrangler.toml` to the same project ID configured in `app/google-services.json`; otherwise the Worker rejects that project's ID tokens.
 
 See [`SETUP_GUIDE.md`](./SETUP_GUIDE.md) for the detailed Firebase, local configuration, and Worker setup steps. Cloudflare's free tier has usage limits, and Gemini usage may incur charges depending on the account's quota and billing settings.
 

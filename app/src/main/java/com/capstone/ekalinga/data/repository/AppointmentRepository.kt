@@ -49,7 +49,8 @@ class AppointmentRepository @Inject constructor(
                         appointmentId = incoming.id,
                         doctorName = incoming.doctorName,
                         timestamp = incoming.dateTime,
-                        reminderMinutesBefore = incoming.reminderMinutesBefore
+                        reminderMinutesBefore = incoming.reminderMinutesBefore,
+                        userId = incoming.userId
                     )
                 } else {
                     reminderScheduler.cancelReminder(incoming.id)
@@ -118,7 +119,8 @@ class AppointmentRepository @Inject constructor(
             appointmentId = appointment.id,
             doctorName = appointment.doctorName,
             timestamp = appointment.dateTime,
-            reminderMinutesBefore = appointment.reminderMinutesBefore
+            reminderMinutesBefore = appointment.reminderMinutesBefore,
+            userId = appointment.userId
         )
 
         // Sync with Firestore
@@ -210,7 +212,8 @@ class AppointmentRepository @Inject constructor(
                             appointmentId = appointment.id,
                             doctorName = appointment.doctorName,
                             timestamp = appointment.dateTime,
-                            reminderMinutesBefore = appointment.reminderMinutesBefore
+                            reminderMinutesBefore = appointment.reminderMinutesBefore,
+                            userId = appointment.userId
                         )
                     } else {
                         reminderScheduler.cancelReminder(appointment.id)

@@ -15,6 +15,7 @@ class OcrParserTest {
         assertEquals("Amoxicillin", med.name)
         assertEquals("500mg", med.dosage)
         assertEquals("Mon-Sun", med.frequency)
+        assertTrue(med.recommendedTimes.isEmpty())
     }
 
     @Test
@@ -28,15 +29,46 @@ class OcrParserTest {
     }
 
     @Test
+    fun `parsePrescription does not invent missing dose schedule or quantity`() {
+        val result = OcrParser.parsePrescription("Losartan")
+
+        val med = result.medications.first()
+        assertEquals("", med.dosage)
+        assertEquals("", med.frequency)
+        assertTrue(med.recommendedTimes.isEmpty())
+        assertEquals("", med.quantity)
+    }
+
+    @Test
+    fun `parsePrescription keeps explicit dose without inventing schedule`() {
+        val result = OcrParser.parsePrescription("Losartan 50mg")
+
+        val med = result.medications.first()
+        assertEquals("50mg", med.dosage)
+        assertEquals("", med.frequency)
+        assertTrue(med.recommendedTimes.isEmpty())
+    }
+
+    @Test
     fun `parsePrescription identifies twice daily frequency`() {
         val text = "Metformin 500mg\nTake twice daily after meals"
         val result = OcrParser.parsePrescription(text)
         
         val med = result.medications.first()
         assertTrue(med.frequency.startsWith("Twice Daily"))
-        assertEquals(2, med.recommendedTimes.size)
-        assertEquals("08:00 AM", med.recommendedTimes[0])
-        assertEquals("08:00 PM", med.recommendedTimes[1])
+        assertTrue(med.recommendedTimes.isEmpty())
+    }
+
+    @Test
+    fun `parsePrescription extracts clock times only when written`() {
+        val result = OcrParser.parsePrescription(
+            "Metformin 500mg\nTake twice daily at 8:00 AM and 8:00 PM"
+        )
+
+        assertEquals(
+            listOf("08:00 AM", "08:00 PM"),
+            result.medications.first().recommendedTimes
+        )
     }
 
     @Test
@@ -46,7 +78,7 @@ class OcrParserTest {
         
         val med = result.medications.first()
         assertTrue(med.frequency.startsWith("3 Times Daily"))
-        assertEquals(3, med.recommendedTimes.size)
+        assertTrue(med.recommendedTimes.isEmpty())
     }
 
     @Test

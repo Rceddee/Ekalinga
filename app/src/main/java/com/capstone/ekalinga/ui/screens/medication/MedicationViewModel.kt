@@ -109,15 +109,6 @@ class MedicationViewModel @Inject constructor(
                 val uid = user?.id ?: medicationController.currentUserId
                 if (uid != null) {
                     loadMedicationsFor(uid)
-                    launch {
-                        medicationDoseRepository.observeTakenDoseIds(
-                            uid,
-                            MedicationDoseRepository.todayDoseDate()
-                        ).collectLatest { takenIds ->
-                            _takenDoseIds.value = takenIds
-                        }
-                    }
-                    
                     // Observe unread notifications
                     launch {
                         notificationController.getUnreadCount(uid).collectLatest { count ->
@@ -147,6 +138,15 @@ class MedicationViewModel @Inject constructor(
                 Log.d("MedicationVM", "Loaded ${it.size} medications from Room")
                 _medications.value = it
                 reminderScheduler.scheduleAllMedications(it)
+                medicationDoseRepository.observeTakenDoseIds(
+                    uid,
+                    MedicationDoseRepository.todayDoseDate(
+                        timeZoneId = it.firstOrNull()?.timeZoneId
+                            ?: java.util.TimeZone.getDefault().id
+                    )
+                ).collectLatest { takenIds ->
+                    _takenDoseIds.value = takenIds
+                }
             }
         }
     }
@@ -165,7 +165,7 @@ class MedicationViewModel @Inject constructor(
     fun isDoseTaken(medication: Medication, scheduledTime: String): Boolean =
         MedicationDoseRepository.doseDocumentId(
             medication.id,
-            MedicationDoseRepository.todayDoseDate(),
+            MedicationDoseRepository.todayDoseDate(timeZoneId = medication.timeZoneId),
             scheduledTime
         ) in _takenDoseIds.value
 
@@ -181,7 +181,7 @@ class MedicationViewModel @Inject constructor(
                 uid,
                 medication,
                 scheduledTime,
-                MedicationDoseRepository.todayDoseDate()
+                MedicationDoseRepository.todayDoseDate(timeZoneId = medication.timeZoneId)
             ).onFailure { error ->
                 Log.e("MedicationVM", "Failed to record dose for ${medication.name}", error)
                 _doseError.value = error.message ?: "Could not record this dose. Check your connection and retry."
@@ -356,6 +356,7 @@ class MedicationViewModel @Inject constructor(
 
     fun clearTimes() {
         _addedTimes.value = emptyList()
+        _timeInput.value = ""
     }
 
     fun saveMedication() {

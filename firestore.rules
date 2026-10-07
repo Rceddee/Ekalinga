@@ -245,6 +245,79 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /users/{userId}/notifications/{notificationId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'userId',
+          'title',
+          'message',
+          'type',
+          'timestamp',
+          'isRead'
+        ])
+        && request.resource.data.id == notificationId
+        && request.resource.data.userId == userId
+        && request.resource.data.title is string
+        && request.resource.data.message is string
+        && request.resource.data.type in ['INFO', 'ALERT', 'EMERGENCY', 'APPOINTMENT']
+        && request.resource.data.timestamp is int
+        && request.resource.data.isRead == false;
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && resource.data.id == notificationId
+        && resource.data.userId == userId
+        && request.resource.data.id == notificationId
+        && request.resource.data.userId == userId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
+        && request.resource.data.isRead is bool;
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId}/emergencyContacts/{contactId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'userId',
+          'name',
+          'phoneNumber',
+          'relationship',
+          'isPrimary',
+          'avatarInitials'
+        ])
+        && request.resource.data.id == contactId
+        && request.resource.data.userId == userId
+        && request.resource.data.name is string
+        && request.resource.data.phoneNumber is string
+        && request.resource.data.relationship is string
+        && request.resource.data.isPrimary is bool
+        && request.resource.data.avatarInitials is string;
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{userId}/chatHistory/{messageId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'userId',
+          'role',
+          'message',
+          'timestamp'
+        ])
+        && request.resource.data.id == messageId
+        && request.resource.data.userId == userId
+        && request.resource.data.role in ['user', 'model']
+        && request.resource.data.message is string
+        && request.resource.data.timestamp is int;
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
     match /users/{seniorUid}/familyMembers/{caregiverUid} {
       allow get: if signedIn()
         && (request.auth.uid == seniorUid

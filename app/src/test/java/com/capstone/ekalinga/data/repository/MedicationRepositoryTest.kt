@@ -51,12 +51,12 @@ class MedicationRepositoryTest {
         verify { reminderScheduler.cancelReminder(existing.id + "08:00 AM") }
         verify { reminderScheduler.cancelReminder(existing.id + "08:00 PM") }
         verify {
-            reminderScheduler.scheduleMedicationReminder(
-                medicationId = existing.id + "09:00 AM",
-                name = "Updated name",
-                dosage = "10 mg",
-                timeStr = "09:00 AM",
-                frequency = edited.frequency
+            reminderScheduler.scheduleAllMedications(
+                match {
+                    it.single().id == edited.id &&
+                        it.single().timesList == listOf("09:00 AM") &&
+                        it.single().userId == "user-1"
+                }
             )
         }
         coVerify { medicationDao.updateMedication(match { !it.isSynced && it.rxCui == "12345" }) }
@@ -97,7 +97,15 @@ class MedicationRepositoryTest {
         assertFalse(result.getOrThrow().isSynced)
         assertEquals("user-1", result.getOrThrow().userId)
         coVerify { medicationDao.insertMedication(match { it.userId == "user-1" && !it.isSynced }) }
-        verify { reminderScheduler.scheduleMedicationReminder(any(), any(), any(), any(), any()) }
+        verify {
+            reminderScheduler.scheduleAllMedications(
+                match {
+                    it.single().userId == "user-1" &&
+                        it.single().isNotificationEnabled &&
+                        it.single().timesList == listOf("08:00 AM")
+                }
+            )
+        }
         coVerify(exactly = 0) { medicationDao.insertMedication(match { it.isSynced }) }
     }
 

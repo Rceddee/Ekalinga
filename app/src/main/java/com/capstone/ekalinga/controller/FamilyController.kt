@@ -175,7 +175,12 @@ class FamilyController @Inject constructor(
         if (canAccessPrescriptions) {
             current.filter { it.isNotificationEnabled }.forEach { medication ->
                 medication.timesList.forEach { time ->
-                    reminderScheduler.scheduleMissedDoseCheck(seniorId, medication, time)
+                    reminderScheduler.scheduleMissedDoseCheck(
+                        seniorId,
+                        medication,
+                        time,
+                        currentUserId ?: ""
+                    )
                 }
             }
         }
@@ -198,7 +203,12 @@ class FamilyController @Inject constructor(
             medicationRepository.getMedications(seniorId).first().forEach { medication ->
                 medication.timesList.forEach { time ->
                     if (access.canAccessPrescriptions && medication.isNotificationEnabled) {
-                        reminderScheduler.scheduleMissedDoseCheck(seniorId, medication, time)
+                        reminderScheduler.scheduleMissedDoseCheck(
+                            seniorId,
+                            medication,
+                            time,
+                            caregiverId
+                        )
                     } else {
                         reminderScheduler.cancelMissedDoseCheck(seniorId, medication.id, time)
                     }

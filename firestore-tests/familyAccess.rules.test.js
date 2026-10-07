@@ -237,6 +237,89 @@ test("invite creation rejects a code with an expiry beyond the 15-minute window"
   ));
 });
 
+test("users can manage only their own valid notifications", async () => {
+  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
+  const notification = doc(seniorDb, "users", SENIOR_ID, "notifications", "notification-1");
+  await assertSucceeds(setDoc(notification, {
+    id: "notification-1",
+    userId: SENIOR_ID,
+    title: "Medication reminder",
+    message: "Time to take medication.",
+    type: "ALERT",
+    timestamp: Date.now(),
+    isRead: false,
+  }));
+  await assertSucceeds(getDocs(collection(seniorDb, "users", SENIOR_ID, "notifications")));
+  await assertSucceeds(updateDoc(notification, { isRead: true }));
+
+  await assertFails(updateDoc(notification, { title: "Changed by another account" }));
+  await assertFails(setDoc(
+    doc(seniorDb, "users", SENIOR_ID, "notifications", "spoofed"),
+    {
+      id: "spoofed",
+      userId: FAMILY_ID,
+      title: "Spoofed notification",
+      message: "Invalid owner.",
+      type: "ALERT",
+      timestamp: Date.now(),
+      isRead: false,
+    },
+  ));
+
+  const familyDb = testEnvironment.authenticatedContext(FAMILY_ID).firestore();
+  const familyNotification = doc(
+    familyDb,
+    "users",
+    SENIOR_ID,
+    "notifications",
+    "notification-1",
+  );
+  await assertFails(getDoc(familyNotification));
+  await assertFails(updateDoc(familyNotification, { isRead: true }));
+  await assertFails(deleteDoc(familyNotification));
+  await assertSucceeds(deleteDoc(notification));
+});
+
+test("users can manage only their own emergency contacts and chat history", async () => {
+  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
+  const contact = doc(seniorDb, "users", SENIOR_ID, "emergencyContacts", "contact-1");
+  const message = doc(seniorDb, "users", SENIOR_ID, "chatHistory", "message-1");
+  await assertSucceeds(setDoc(contact, {
+    id: "contact-1",
+    userId: SENIOR_ID,
+    name: "Emergency Contact",
+    phoneNumber: "555-0100",
+    relationship: "Family",
+    isPrimary: true,
+    avatarInitials: "EC",
+  }));
+  await assertSucceeds(setDoc(message, {
+    id: "message-1",
+    userId: SENIOR_ID,
+    role: "user",
+    message: "How should I store this medicine?",
+    timestamp: Date.now(),
+  }));
+  await assertSucceeds(getDoc(contact));
+  await assertSucceeds(getDoc(message));
+
+  const familyDb = testEnvironment.authenticatedContext(FAMILY_ID).firestore();
+  await assertFails(getDoc(doc(familyDb, "users", SENIOR_ID, "emergencyContacts", "contact-1")));
+  await assertFails(getDoc(doc(familyDb, "users", SENIOR_ID, "chatHistory", "message-1")));
+  await assertFails(setDoc(
+    doc(familyDb, "users", SENIOR_ID, "chatHistory", "forged"),
+    {
+      id: "forged",
+      userId: FAMILY_ID,
+      role: "user",
+      message: "A cross-account write.",
+      timestamp: Date.now(),
+    },
+  ));
+  await assertSucceeds(deleteDoc(contact));
+  await assertSucceeds(deleteDoc(message));
+});
+
 test("caregivers can read and upload only the senior data allowed by sharing permissions", async () => {
   await createInvite();
   await redeemInvite();

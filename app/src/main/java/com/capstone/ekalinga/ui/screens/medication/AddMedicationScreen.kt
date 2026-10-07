@@ -119,7 +119,10 @@ fun AddMedicationScreen(
             frequency.contains("weekday") || frequency.contains("mon-fri") -> "Mon-Fri"
             frequency.contains("weekend") || frequency.contains("sat-sun") -> "Sat-Sun"
             frequency.contains("needed") || frequency.contains("prn") -> "As Needed"
-            else -> "Mon-Sun"
+            frequency.contains("daily") || frequency.contains("everyday") ||
+                frequency.contains("mon-sun") || frequency.contains("nightly") ||
+                frequency.contains("twice") || frequency.contains("times daily") -> "Mon-Sun"
+            else -> ""
         }
         viewModel.onFrequencyChanged(selectedFrequency)
 
@@ -141,7 +144,9 @@ fun AddMedicationScreen(
             )
         }
 
-        prefillData.optString("quantity").toIntOrNull()?.takeIf { it >= 0 }?.let(viewModel::onInitialStockChanged)
+        viewModel.onInitialStockChanged(
+            prefillData.optString("quantity").toIntOrNull()?.coerceAtLeast(0) ?: 0
+        )
     }
 
     // Observe OCR text from CameraScreen if opened from AddMedication
@@ -166,9 +171,13 @@ fun AddMedicationScreen(
                         freq.contains("weekday") || freq.contains("mon-fri") -> "Mon-Fri"
                         freq.contains("weekend") || freq.contains("sat-sun") -> "Sat-Sun"
                         freq.contains("needed") || freq.contains("prn") -> "As Needed"
-                        else -> "Mon-Sun"
+                        freq.contains("daily") || freq.contains("everyday") ||
+                            freq.contains("mon-sun") || freq.contains("nightly") ||
+                            freq.contains("twice") || freq.contains("times daily") -> "Mon-Sun"
+                        else -> ""
                     }
                     viewModel.onFrequencyChanged(mappedFreq)
+                    viewModel.clearTimes()
                     if (firstMed.recommendedTimes.isNotEmpty()) {
                         firstMed.recommendedTimes.forEach { t ->
                             viewModel.onTimeInputChanged(t)
@@ -189,10 +198,9 @@ fun AddMedicationScreen(
                         viewModel.clearTimes()
                     }
                     // Auto-fill initial stock from OCR quantity
-                    val qty = firstMed.quantity.toIntOrNull()
-                    if (qty != null && qty > 0) {
-                        viewModel.onInitialStockChanged(qty)
-                    }
+                    viewModel.onInitialStockChanged(
+                        firstMed.quantity.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    )
                 }
             }
             navController.currentBackStackEntry?.savedStateHandle?.remove<String>("ocr_text")

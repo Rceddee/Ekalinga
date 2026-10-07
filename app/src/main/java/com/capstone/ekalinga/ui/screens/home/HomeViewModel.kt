@@ -124,19 +124,19 @@ class HomeViewModel @Inject constructor(
             }
 
             launch {
-                medicationDoseRepository.observeTakenDoseIds(
-                    uid,
-                    MedicationDoseRepository.todayDoseDate()
-                ).collectLatest {
-                    _takenDoseIds.value = it
-                    updateDoseCounts(_medications.value, it)
-                }
-            }
-
-            launch {
                 homeController.getMedications(uid).collectLatest { list ->
                     _medications.value = list
                     updateDoseCounts(list, _takenDoseIds.value)
+                    medicationDoseRepository.observeTakenDoseIds(
+                        uid,
+                        MedicationDoseRepository.todayDoseDate(
+                            timeZoneId = list.firstOrNull()?.timeZoneId
+                                ?: java.util.TimeZone.getDefault().id
+                        )
+                    ).collectLatest {
+                        _takenDoseIds.value = it
+                        updateDoseCounts(list, it)
+                    }
                 }
             }
 
@@ -203,18 +203,23 @@ class HomeViewModel @Inject constructor(
     fun isDoseTaken(medication: Medication, scheduledTime: String): Boolean =
         MedicationDoseRepository.doseDocumentId(
             medication.id,
-            MedicationDoseRepository.todayDoseDate(),
+            MedicationDoseRepository.todayDoseDate(timeZoneId = medication.timeZoneId),
             scheduledTime
         ) in _takenDoseIds.value
 
     private fun updateDoseCounts(medications: List<Medication>, takenIds: Set<String>) {
         val doses = medications
-            .filter { MedicationDoseRepository.isScheduledToday(it.frequency) }
+            .filter {
+                MedicationDoseRepository.isScheduledToday(
+                    it.frequency,
+                    timeZoneId = it.timeZoneId
+                )
+            }
             .flatMap { medication ->
                 medication.timesList.ifEmpty { listOf("08:00 AM") }.map { time ->
                     MedicationDoseRepository.doseDocumentId(
                         medication.id,
-                        MedicationDoseRepository.todayDoseDate(),
+                        MedicationDoseRepository.todayDoseDate(timeZoneId = medication.timeZoneId),
                         time
                     )
                 }
@@ -230,7 +235,7 @@ class HomeViewModel @Inject constructor(
                 uid,
                 medication,
                 scheduledTime,
-                MedicationDoseRepository.todayDoseDate()
+                MedicationDoseRepository.todayDoseDate(timeZoneId = medication.timeZoneId)
             ).onFailure { error ->
                 _doseError.value = error.message
                     ?: "Could not record this dose. Check your connection and retry."

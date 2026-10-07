@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import java.util.UUID
+import java.util.TimeZone
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,7 +45,10 @@ class MedicationRepository @Inject constructor(
                 if (local != null && !local.isSynced && !document.metadata.hasPendingWrites()) {
                     return@forEach
                 }
-                val incoming = medication.copy(isSynced = !document.metadata.hasPendingWrites())
+                val incoming = medication.copy(
+                    isSynced = !document.metadata.hasPendingWrites(),
+                    timeZoneId = medication.timeZoneId.ifBlank { local?.timeZoneId.orEmpty() }
+                )
                 if (scheduleLocalReminders && local != null) {
                     (local.timesList - incoming.timesList.toSet()).forEach { time ->
                         reminderScheduler.cancelReminder(local.id + time)
@@ -58,7 +62,11 @@ class MedicationRepository @Inject constructor(
                             name = incoming.name,
                             dosage = incoming.dosage,
                             timeStr = time,
-                            frequency = incoming.frequency
+                            frequency = incoming.frequency,
+                            userId = incoming.userId,
+                            startDate = incoming.startDate,
+                            endDate = incoming.endDate,
+                            timeZoneId = incoming.timeZoneId
                         )
                     }
                 } else if (scheduleLocalReminders) {
@@ -105,10 +113,38 @@ class MedicationRepository @Inject constructor(
                 .get()
                 .await()
 
-            val remoteMedications = snapshot.toObjects(Medication::class.java)
+            val remoteMedications = snapshot.toObjects(Medication::class.java).map { medication ->
+                if (scheduleLocalReminders && medication.timeZoneId.isBlank()) {
+                    medication.copy(timeZoneId = TimeZone.getDefault().id)
+                } else {
+                    medication
+                }
+            }
             if (remoteMedications.isNotEmpty()) {
                 medicationDao.insertMedications(remoteMedications.map { it.copy(isSynced = true) })
                 if (scheduleLocalReminders) {
+                    val missingTimeZoneIds = snapshot.documents
+                        .filter { it.getString("timeZoneId").isNullOrBlank() }
+                        .mapTo(mutableSetOf()) { it.id }
+                    remoteMedications
+                        .filter { it.id in missingTimeZoneIds }
+                        .forEach { medication ->
+                            try {
+                                firestore.collection("users")
+                                    .document(userId)
+                                    .collection("medications")
+                                    .document(medication.id)
+                                    .set(medication.copy(isSynced = true))
+                                    .await()
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                Log.e(
+                                    "MedicationRepo",
+                                    "Could not store time zone for medication ${medication.id}",
+                                    e
+                                )
+                            }
+                        }
                     reminderScheduler.scheduleAllMedications(remoteMedications)
                 }
             }
@@ -154,6 +190,7 @@ class MedicationRepository @Inject constructor(
             colorTag = colorTag,
             startDate = startDate,
             endDate = endDate,
+            timeZoneId = TimeZone.getDefault().id,
             isNotificationEnabled = true,
             isSynced = false
         )
@@ -166,15 +203,7 @@ class MedicationRepository @Inject constructor(
             return Result.failure(e)
         }
 
-        medication.timesList.forEach { time ->
-            reminderScheduler.scheduleMedicationReminder(
-                medicationId = medication.id + time,
-                name = medication.name,
-                dosage = medication.dosage,
-                timeStr = time,
-                frequency = medication.frequency
-            )
-        }
+        reminderScheduler.scheduleAllMedications(listOf(medication))
 
         return try {
             firestore.collection("users")
@@ -243,15 +272,7 @@ class MedicationRepository @Inject constructor(
         (previous.timesList - medication.timesList.toSet()).forEach { time ->
             reminderScheduler.cancelReminder(medication.id + time)
         }
-        medication.timesList.forEach { time ->
-            reminderScheduler.scheduleMedicationReminder(
-                medicationId = medication.id + time,
-                name = medication.name,
-                dosage = medication.dosage,
-                timeStr = time,
-                frequency = medication.frequency
-            )
-        }
+        reminderScheduler.scheduleAllMedications(listOf(medication))
 
         return try {
             firestore.collection("users")

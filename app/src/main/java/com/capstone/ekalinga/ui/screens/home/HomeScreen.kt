@@ -434,7 +434,12 @@ fun HomeScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         medications
-                            .filter { MedicationDoseRepository.isScheduledToday(it.frequency) }
+                            .filter {
+                                MedicationDoseRepository.isScheduledToday(
+                                    it.frequency,
+                                    timeZoneId = it.timeZoneId
+                                )
+                            }
                             .take(4)
                             .forEach { med ->
                             Card(

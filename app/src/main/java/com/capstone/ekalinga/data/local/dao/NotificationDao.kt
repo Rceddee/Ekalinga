@@ -18,6 +18,9 @@ interface NotificationDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNotification(notification: AppNotification)
 
+    @Query("SELECT * FROM app_notifications WHERE id = :id LIMIT 1")
+    suspend fun getNotificationById(id: String): AppNotification?
+
     @Query("UPDATE app_notifications SET isRead = 1 WHERE id = :id")
     suspend fun markAsRead(id: String)
 

@@ -41,14 +41,18 @@ class RescheduleWorker @AssistedInject constructor(
             meds.filter { it.isNotificationEnabled }.forEach { med ->
                 med.timesList.forEach { time ->
                     if (signedInUser.role == "FAMILY") {
-                        reminderScheduler.scheduleMissedDoseCheck(medicationOwnerId, med, time)
+                        reminderScheduler.scheduleMissedDoseCheck(medicationOwnerId, med, time, uid)
                     } else {
                         reminderScheduler.scheduleMedicationReminder(
                             medicationId = med.id + time,
                             name = med.name,
                             dosage = med.dosage,
                             timeStr = time,
-                            frequency = med.frequency
+                            frequency = med.frequency,
+                            userId = med.userId,
+                            startDate = med.startDate,
+                            endDate = med.endDate,
+                            timeZoneId = med.timeZoneId
                         )
                     }
                 }
@@ -62,7 +66,8 @@ class RescheduleWorker @AssistedInject constructor(
                 appointmentId = appt.id,
                 doctorName = appt.doctorName,
                 timestamp = appt.dateTime,
-                reminderMinutesBefore = appt.reminderMinutesBefore
+                reminderMinutesBefore = appt.reminderMinutesBefore,
+                userId = appt.userId
             )
         }
 

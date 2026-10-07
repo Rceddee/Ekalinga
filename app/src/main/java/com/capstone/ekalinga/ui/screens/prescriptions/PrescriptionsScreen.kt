@@ -804,20 +804,22 @@ fun PrescriptionsScreen(
                             )
                         )
                         Spacer(modifier = Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = inputMedications,
-                            onValueChange = { inputMedications = it },
-                            label = { Text("Medications (e.g. Losartan 50mg, Metformin 500mg)", color = Color(0xFF4E5D55)) },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color(0xFF172722),
-                                unfocusedTextColor = Color(0xFF172722),
-                                focusedBorderColor = Color(0xFF176653),
-                                unfocusedBorderColor = Color(0xFFCBD5E1),
-                                focusedLabelColor = Color(0xFF176653),
-                                unfocusedLabelColor = Color(0xFF4E5D55)
+                        if (scannedMedications.isEmpty()) {
+                            OutlinedTextField(
+                                value = inputMedications,
+                                onValueChange = { inputMedications = it },
+                                label = { Text("Medications (e.g. Losartan 50mg, Metformin 500mg)", color = Color(0xFF4E5D55)) },
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedTextColor = Color(0xFF172722),
+                                    unfocusedTextColor = Color(0xFF172722),
+                                    focusedBorderColor = Color(0xFF176653),
+                                    unfocusedBorderColor = Color(0xFFCBD5E1),
+                                    focusedLabelColor = Color(0xFF176653),
+                                    unfocusedLabelColor = Color(0xFF4E5D55)
+                                )
                             )
-                        )
+                        }
                         Spacer(modifier = Modifier.height(8.dp))
                         OutlinedTextField(
                             value = inputInstructions,
@@ -842,6 +844,23 @@ fun PrescriptionsScreen(
                                 val reviewedMedicationNames = scannedMedications
                                     .map { "${it.name} ${it.dosage}".trim() }
                                     .filter(String::isNotBlank)
+                                val reviewedMedicationDetails = scannedMedications.joinToString("\n") { medication ->
+                                    listOf(
+                                        "Medication: ${medication.name}",
+                                        "Strength: ${medication.dosage.ifBlank { "Not specified" }}",
+                                        "Frequency: ${medication.frequency.ifBlank { "Not specified" }}",
+                                        "Quantity: ${medication.quantity.ifBlank { "Not specified" }}",
+                                        "Times: ${medication.recommendedTimes
+                                            .takeIf(List<String>::isNotEmpty)
+                                            ?.joinToString(", ")
+                                            ?: "Not specified"}"
+                                    ).joinToString(" | ")
+                                }
+                                val savedInstructions = listOfNotNull(
+                                    inputInstructions.takeIf(String::isNotBlank),
+                                    reviewedMedicationDetails.takeIf(String::isNotBlank)
+                                        ?.let { "Reviewed medication details:\n$it" }
+                                ).joinToString("\n\n")
                                 coroutineScope.launch {
                                     viewModel.addPrescription(
                                         doctorName = inputDoctorName.ifBlank { "Attending Physician" },
@@ -851,7 +870,7 @@ fun PrescriptionsScreen(
                                             .takeIf { it.isNotEmpty() }
                                             ?.joinToString(", ")
                                             ?: inputMedications,
-                                        instructions = inputInstructions,
+                                        instructions = savedInstructions,
                                         rawOcrText = rawOcrText
                                     ).onSuccess {
                                         showAddPrescriptionDialog = false

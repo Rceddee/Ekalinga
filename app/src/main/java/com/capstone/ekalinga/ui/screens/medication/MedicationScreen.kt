@@ -77,7 +77,9 @@ fun MedicationScreen(
         medication.timesList.ifEmpty { listOf("08:00 AM") }.map { time ->
             com.capstone.ekalinga.data.repository.MedicationDoseRepository.doseDocumentId(
                 medication.id,
-                com.capstone.ekalinga.data.repository.MedicationDoseRepository.todayDoseDate(),
+                com.capstone.ekalinga.data.repository.MedicationDoseRepository.todayDoseDate(
+                    timeZoneId = medication.timeZoneId
+                ),
                 time
             )
         }
@@ -86,7 +88,10 @@ fun MedicationScreen(
     val totalCount = doseKeys.size.coerceAtLeast(1)
 
     val todayMeds = medications.filter {
-        com.capstone.ekalinga.data.repository.MedicationDoseRepository.isScheduledToday(it.frequency)
+        com.capstone.ekalinga.data.repository.MedicationDoseRepository.isScheduledToday(
+            it.frequency,
+            timeZoneId = it.timeZoneId
+        )
     }
     val morningMeds = todayMeds.filter { it.timePeriod.equals("Morning", ignoreCase = true) || it.timePeriod.isEmpty() }
     val eveningMeds = todayMeds.filter { it.timePeriod.equals("Evening", ignoreCase = true) || it.timePeriod.equals("Night", ignoreCase = true) }

@@ -205,14 +205,6 @@ class FamilyDashboardViewModel @Inject constructor(
                                                 .collectLatest { }
                                         }
                                         launch {
-                                            medicationDoseRepository.observeTakenDoseIds(
-                                                seniorId,
-                                                MedicationDoseRepository.todayDoseDate()
-                                            ).collectLatest { ids ->
-                                                _takenDoseIds.value = ids
-                                            }
-                                        }
-                                        launch {
                                             var previous = emptyList<com.capstone.ekalinga.data.model.Medication>()
                                             familyController.getSeniorMedications(seniorId).collectLatest { list ->
                                                 _medications.value = list
@@ -223,6 +215,16 @@ class FamilyDashboardViewModel @Inject constructor(
                                                     canAccessPrescriptions = true
                                                 )
                                                 previous = list
+                                                val doseDate = MedicationDoseRepository.todayDoseDate(
+                                                    timeZoneId = list.firstOrNull()?.timeZoneId
+                                                        ?: java.util.TimeZone.getDefault().id
+                                                )
+                                                medicationDoseRepository.observeTakenDoseIds(
+                                                    seniorId,
+                                                    doseDate
+                                                ).collectLatest { ids ->
+                                                    _takenDoseIds.value = ids
+                                                }
                                             }
                                         }
                                     } else {
@@ -287,7 +289,7 @@ class FamilyDashboardViewModel @Inject constructor(
         medication.timesList.count { time ->
             MedicationDoseRepository.doseDocumentId(
                 medication.id,
-                MedicationDoseRepository.todayDoseDate(),
+                MedicationDoseRepository.todayDoseDate(timeZoneId = medication.timeZoneId),
                 time
             ) in takenDoseIds
         }

@@ -33,7 +33,7 @@ import com.capstone.ekalinga.data.model.Prescription
         FamilyNotification::class,
         AppNotification::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -66,6 +66,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE appointments ADD COLUMN reminderMinutesBefore INTEGER NOT NULL DEFAULT 30"
                 )
+            }
+        }
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE medications ADD COLUMN timeZoneId TEXT NOT NULL DEFAULT ''")
             }
         }
     }

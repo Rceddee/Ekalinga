@@ -1,6 +1,7 @@
 package com.capstone.ekalinga.data.model
 
 import androidx.room.Entity
+import androidx.room.ColumnInfo
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "medications")
@@ -22,6 +23,7 @@ data class Medication(
     val colorTag: String = "Teal",   // Color accent indicator: "Teal", "Yellow", "Purple", "Blue", "Red"
     val startDate: Long = System.currentTimeMillis(),
     val endDate: Long = System.currentTimeMillis() + (30L * 24 * 60 * 60 * 1000),
+    @ColumnInfo(defaultValue = "''") val timeZoneId: String = "",
     val isNotificationEnabled: Boolean = true,
     val isSynced: Boolean = false
 ) {

@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -26,6 +27,8 @@ class NotificationViewModel @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private var notificationsJob: Job? = null
+
     init {
         observeUserAndLoadNotifications()
     }
@@ -34,20 +37,21 @@ class NotificationViewModel @Inject constructor(
         viewModelScope.launch {
             notificationController.currentUserProfile.collectLatest { user ->
                 val uid = user?.id ?: notificationController.currentUserId
-                if (uid != null) {
-                    loadNotificationsFor(uid)
+                notificationsJob?.cancel()
+                _notifications.value = emptyList()
+                if (uid == null) {
+                    _isLoading.value = false
+                    return@collectLatest
                 }
-            }
-        }
-    }
 
-    private fun loadNotificationsFor(uid: String) {
-        viewModelScope.launch {
-            _isLoading.value = true
-            notificationController.syncNotifications(uid)
-            notificationController.getNotifications(uid).collectLatest { list ->
-                _notifications.value = list
-                _isLoading.value = false
+                notificationsJob = viewModelScope.launch {
+                    _isLoading.value = true
+                    notificationController.syncNotifications(uid)
+                    notificationController.getNotifications(uid).collectLatest { list ->
+                        _notifications.value = list
+                        _isLoading.value = false
+                    }
+                }
             }
         }
     }

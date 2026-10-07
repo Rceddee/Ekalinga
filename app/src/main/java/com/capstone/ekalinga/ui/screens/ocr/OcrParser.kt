@@ -8,7 +8,7 @@ data class MedicationOcrResult(
     val dosage: String,
     val frequency: String,
     val recommendedTimes: List<String>,
-    val quantity: String = "30",
+    val quantity: String = "",
     val date: String = "",
     val doctor: String = "",
     val instructions: String = ""
@@ -147,6 +147,9 @@ object OcrParser {
     private val QTY_REGEX = Regex(
         """(?i)(?:disp|dispense|qty|quantity|#)\s*[:.]?\s*#?(\d+)"""
     )
+    private val TIME_REGEX = Regex(
+        """(?i)\b(0?[1-9]|1[0-2])(?::([0-5]\d))?\s*([ap])\.?m\.?\b"""
+    )
 
     fun parsePrescription(text: String): PrescriptionOcrResult {
         Log.d(TAG, "AI Analyzing prescription text (${text.length} chars)")
@@ -204,7 +207,7 @@ object OcrParser {
         }
 
         // 4. Extract Specialty
-        var specialty = "Internal Medicine"
+        var specialty = ""
         val lowerText = normalizedText.lowercase(Locale.ROOT)
         for (spec in SPECIALTIES) {
             if (lowerText.contains(spec)) {
@@ -214,7 +217,7 @@ object OcrParser {
         }
 
         // 5. Global Quantity
-        var globalQuantity = "30"
+        var globalQuantity = ""
         QTY_REGEX.find(normalizedText)?.let { globalQuantity = it.groupValues[1] }
 
         val medications = mutableListOf<MedicationOcrResult>()
@@ -234,13 +237,12 @@ object OcrParser {
 
             if (matchedMedPair != null) {
                 val medName = matchedMedPair.first
-                val defaultDose = matchedMedPair.second
 
                 val finalDosage = extractedDosage ?: run {
                     // Check next line for dosage
                     if (i + 1 < lines.size) {
-                        DOSAGE_REGEX.find(lines[i + 1])?.value?.trim() ?: defaultDose
-                    } else defaultDose
+                        DOSAGE_REGEX.find(lines[i + 1])?.value?.trim().orEmpty()
+                    } else ""
                 }
 
                 // Check line and next line for frequency (OD, BID, TID, Daily, Mon-Sun)
@@ -264,7 +266,9 @@ object OcrParser {
                         quantity = lineQty,
                         date = rxDate,
                         doctor = doctor,
-                        instructions = "Take $medName ($finalDosage) - $frequency"
+                        instructions = listOf("Take $medName", finalDosage, frequency)
+                            .filter(String::isNotBlank)
+                            .joinToString(" - ")
                     )
                 )
             } else if (dosageMatch != null) {
@@ -277,7 +281,14 @@ object OcrParser {
 
                 if (suffixWord != null) {
                     val cleanName = cleanMedicationName(suffixWord)
-                    val (freq, times) = parseFrequencyAndTimes(lineLower)
+                    val directionsContext = buildString {
+                        append(lineLower)
+                        if (i + 1 < lines.size) {
+                            append(" ")
+                            append(lines[i + 1].lowercase(Locale.ROOT))
+                        }
+                    }
+                    val (freq, times) = parseFrequencyAndTimes(directionsContext)
                     medications.add(
                         MedicationOcrResult(
                             name = cleanName,
@@ -287,7 +298,9 @@ object OcrParser {
                             quantity = globalQuantity,
                             date = rxDate,
                             doctor = doctor,
-                            instructions = "Take $cleanName (${dosageMatch.value.trim()}) - $freq"
+                            instructions = listOf("Take $cleanName", dosageMatch.value.trim(), freq)
+                                .filter(String::isNotBlank)
+                                .joinToString(" - ")
                         )
                     )
                 }
@@ -400,45 +413,52 @@ object OcrParser {
      */
     private fun parseFrequencyAndTimes(
         textLower: String,
-        defaultFreq: String = "Mon-Sun",
-        defaultTimes: List<String> = listOf("08:00 AM")
+        defaultFreq: String = "",
+        defaultTimes: List<String> = emptyList()
     ): Pair<String, List<String>> {
+        val times = TIME_REGEX.findAll(textLower).mapNotNull { match ->
+            val hour = match.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+            val minute = match.groupValues[2].ifBlank { "00" }
+            val period = if (match.groupValues[3].equals("a", ignoreCase = true)) "AM" else "PM"
+            "%02d:%s %s".format(Locale.ROOT, hour, minute, period)
+        }.distinct().toList()
+
         return when {
             textLower.contains("tid") || textLower.contains("3 times") || textLower.contains("thrice") || textLower.contains("3x") || textLower.contains("q8h") -> {
                 var freq = "3 Times Daily (Mon-Sun)"
                 if (textLower.contains("after meal") || textLower.contains("pc")) freq += " After Meals"
                 else if (textLower.contains("before meal") || textLower.contains("ac")) freq += " Before Meals"
-                Pair(freq, listOf("08:00 AM", "01:00 PM", "08:00 PM"))
+                Pair(freq, times)
             }
             textLower.contains("bid") || textLower.contains("2 times") || textLower.contains("twice") || textLower.contains("2x") || textLower.contains("q12h") -> {
                 var freq = "Twice Daily (Mon-Sun)"
                 if (textLower.contains("after meal") || textLower.contains("pc")) freq += " After Meals"
                 else if (textLower.contains("before meal") || textLower.contains("ac")) freq += " Before Meals"
-                Pair(freq, listOf("08:00 AM", "08:00 PM"))
+                Pair(freq, times)
             }
             textLower.contains("qid") || textLower.contains("4 times") || textLower.contains("4x") || textLower.contains("q6h") -> {
-                Pair("4 Times Daily (Mon-Sun)", listOf("08:00 AM", "12:00 PM", "04:00 PM", "08:00 PM"))
+                Pair("4 Times Daily (Mon-Sun)", times)
             }
             textLower.contains("bedtime") || textLower.contains("at night") || textLower.contains("gabi") || textLower.contains("hs") || textLower.contains("qhs") -> {
-                Pair("Mon-Sun (Nightly)", listOf("09:00 PM"))
+                Pair("Mon-Sun (Nightly)", times)
             }
             textLower.contains("prn") || textLower.contains("as needed") || textLower.contains("kung kailangan") -> {
-                Pair("As Needed", listOf("08:00 AM"))
+                Pair("As Needed", times)
             }
             textLower.contains("weekday") || textLower.contains("mon-fri") -> {
-                Pair("Mon-Fri", listOf("08:00 AM"))
+                Pair("Mon-Fri", times)
             }
             textLower.contains("weekend") || textLower.contains("sat-sun") -> {
-                Pair("Sat-Sun", listOf("08:00 AM"))
+                Pair("Sat-Sun", times)
             }
             textLower.contains("weekly") || textLower.contains("once a week") -> {
-                Pair("Weekly", listOf("08:00 AM"))
+                Pair("Weekly", times)
             }
             textLower.contains("od") || textLower.contains("daily") || textLower.contains("mon-sun") || textLower.contains("once daily") || textLower.contains("morning") || textLower.contains("umaga") -> {
                 var freq = "Mon-Sun"
                 if (textLower.contains("after meal") || textLower.contains("pc")) freq += " (After Meals)"
                 else if (textLower.contains("before meal") || textLower.contains("ac")) freq += " (Before Meals)"
-                Pair(freq, listOf("08:00 AM"))
+                Pair(freq, times)
             }
             else -> Pair(defaultFreq, defaultTimes)
         }
