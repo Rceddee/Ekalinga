@@ -286,6 +286,7 @@ internal fun captureAndRecognize(
 
             override fun onError(exception: androidx.camera.core.ImageCaptureException) {
                 onProcessing(false)
+                photoFile.delete()
                 Log.e("CameraScreen", "ImageCaptureException: ${exception.message}", exception)
                 onTextExtracted("ERROR: Camera error: ${exception.localizedMessage}")
             }
@@ -315,6 +316,9 @@ internal fun processImageUri(
                 onProcessing(false)
                 Log.e("CameraScreen", "processImageUri failed: ${e.message}", e)
                 onTextExtracted("ERROR: OCR processing failed. ${e.localizedMessage}")
+            }
+            .addOnCompleteListener {
+                recognizer.close()
             }
     } catch (e: Exception) {
         onProcessing(false)

@@ -86,6 +86,7 @@ import org.json.JSONObject
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -167,9 +168,28 @@ fun PrescriptionsScreen(
     }
     var rawOcrText by rememberSaveable { mutableStateOf("") }
     var isAnalyzingPrescription by rememberSaveable { mutableStateOf(false) }
+    var isProcessingPrescriptionImage by rememberSaveable { mutableStateOf(false) }
+    var isSavingPrescription by rememberSaveable { mutableStateOf(false) }
+    val hasMedicationToSave = if (scannedMedications.isEmpty()) {
+        inputMedications.isNotBlank()
+    } else {
+        scannedMedications.any { it.name.isNotBlank() }
+    }
     val coroutineScope = rememberCoroutineScope()
 
     var prescriptionToDelete by remember { mutableStateOf<Prescription?>(null) }
+
+    fun resetPrescriptionDraft() {
+        inputDoctorName = ""
+        inputSpecialty = "General Practitioner"
+        inputClinic = "City Medical Center"
+        inputMedications = ""
+        inputInstructions = ""
+        scannedMedications = emptyList()
+        configuredMedicationIndices = emptySet()
+        rawOcrText = ""
+        isAnalyzingPrescription = false
+    }
 
     fun handleOcrText(text: String, imageUri: Uri? = null) {
         if (text.startsWith("ERROR:")) {
@@ -178,32 +198,43 @@ fun PrescriptionsScreen(
         }
         coroutineScope.launch {
             isAnalyzingPrescription = true
-            val result = viewModel.analyzePrescription(text, imageUri)
-            isAnalyzingPrescription = false
-            scannedMedications = result.medications
-            configuredMedicationIndices = emptySet()
-            rawOcrText = result.rawText
-            inputMedications = if (result.medications.isNotEmpty()) {
-                result.medications.joinToString(", ") { "${it.name} ${it.dosage}".trim() }
-            } else {
-                text.lines()
-                    .map { it.trim() }
-                    .filter { it.length > 3 && !it.startsWith("Dr.", true) && !it.contains("clinic", true) && !it.contains("hospital", true) && !it.startsWith("Date", true) && !it.startsWith("Patient", true) && !it.startsWith("License", true) }
-                    .take(3)
-                    .joinToString(", ")
-            }
-            inputInstructions = result.medications.map { "${it.name}: ${it.frequency}" }
-                .distinct()
-                .joinToString("\n")
-            inputDoctorName = result.doctor.ifBlank { inputDoctorName }
-            inputClinic = result.clinic.ifBlank { inputClinic }
-            inputSpecialty = result.specialty.ifBlank { inputSpecialty }
-            if (result.aiDecodedNotice.isNotBlank()) {
-                inputInstructions = listOf(inputInstructions, result.aiDecodedNotice)
-                    .filter(String::isNotBlank)
+            try {
+                val result = viewModel.analyzePrescription(text, imageUri)
+                scannedMedications = result.medications
+                configuredMedicationIndices = emptySet()
+                rawOcrText = result.rawText
+                inputMedications = if (result.medications.isNotEmpty()) {
+                    result.medications.joinToString(", ") { "${it.name} ${it.dosage}".trim() }
+                } else {
+                    text.lines()
+                        .map { it.trim() }
+                        .filter { it.length > 3 && !it.startsWith("Dr.", true) && !it.contains("clinic", true) && !it.contains("hospital", true) && !it.startsWith("Date", true) && !it.startsWith("Patient", true) && !it.startsWith("License", true) }
+                        .take(3)
+                        .joinToString(", ")
+                }
+                inputInstructions = result.medications.map { "${it.name}: ${it.frequency}" }
+                    .distinct()
                     .joinToString("\n")
+                inputDoctorName = result.doctor.ifBlank { inputDoctorName }
+                inputClinic = result.clinic.ifBlank { inputClinic }
+                inputSpecialty = result.specialty.ifBlank { inputSpecialty }
+                if (result.aiDecodedNotice.isNotBlank()) {
+                    inputInstructions = listOf(inputInstructions, result.aiDecodedNotice)
+                        .filter(String::isNotBlank)
+                        .joinToString("\n")
+                }
+                showAddPrescriptionDialog = true
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                Toast.makeText(
+                    context,
+                    error.message ?: "Prescription analysis failed. Please try again.",
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                isAnalyzingPrescription = false
             }
-            showAddPrescriptionDialog = true
         }
     }
 
@@ -215,7 +246,7 @@ fun PrescriptionsScreen(
             processImageUri(
                 context = context,
                 uri = uri,
-                onProcessing = { /* show loading if needed */ },
+                onProcessing = { isProcessingPrescriptionImage = it },
                 onTextExtracted = { text ->
                     handleOcrText(text, uri)
                 },
@@ -293,10 +324,12 @@ fun PrescriptionsScreen(
                             .size(38.dp)
                             .clip(CircleShape)
                             .background(Color(0xFF176653))
-                            .clickable {
-                                inputDoctorName = ""
-                                inputMedications = ""
-                                inputInstructions = ""
+                            .clickable(
+                                enabled = !isSavingPrescription &&
+                                    !isAnalyzingPrescription &&
+                                    !isProcessingPrescriptionImage
+                            ) {
+                                resetPrescriptionDraft()
                                 showAddPrescriptionDialog = true
                             },
                         contentAlignment = Alignment.Center
@@ -363,7 +396,7 @@ fun PrescriptionsScreen(
                                 lineHeight = 18.sp
                             )
 
-                            if (isAnalyzingPrescription) {
+                            if (isProcessingPrescriptionImage || isAnalyzingPrescription) {
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     androidx.compose.material3.CircularProgressIndicator(
@@ -373,7 +406,11 @@ fun PrescriptionsScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "AI is reviewing the recognized text...",
+                                        text = if (isProcessingPrescriptionImage) {
+                                            "Reading prescription image..."
+                                        } else {
+                                            "AI is reviewing the recognized text..."
+                                        },
                                         fontSize = 13.sp,
                                         color = Color(0xFF35463F)
                                     )
@@ -389,7 +426,9 @@ fun PrescriptionsScreen(
                                     .clip(RoundedCornerShape(16.dp))
                                     .border(1.5.dp, Color(0xFF176653).copy(alpha = 0.3f), RoundedCornerShape(16.dp))
                                     .background(Color(0xFFF5F7F4))
-                                    .clickable { navController.navigate(Screen.Camera.route) }
+                                    .clickable(enabled = !isProcessingPrescriptionImage && !isAnalyzingPrescription) {
+                                        navController.navigate(Screen.Camera.route)
+                                    }
                                     .padding(vertical = 24.dp),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -433,6 +472,7 @@ fun PrescriptionsScreen(
                             ) {
                                 Button(
                                     onClick = { navController.navigate(Screen.Camera.route) },
+                                    enabled = !isProcessingPrescriptionImage && !isAnalyzingPrescription,
                                     colors = ButtonDefaults.buttonColors(containerColor = LightPrimary),
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
@@ -446,6 +486,7 @@ fun PrescriptionsScreen(
 
                                 OutlinedButton(
                                     onClick = { galleryPicker.launch("image/*") },
+                                    enabled = !isProcessingPrescriptionImage && !isAnalyzingPrescription,
                                     shape = RoundedCornerShape(12.dp),
                                     modifier = Modifier
                                         .weight(1f)
@@ -495,11 +536,12 @@ fun PrescriptionsScreen(
 
                         Button(
                             onClick = {
-                                inputDoctorName = ""
-                                inputMedications = ""
-                                inputInstructions = ""
+                                resetPrescriptionDraft()
                                 showAddPrescriptionDialog = true
                             },
+                            enabled = !isProcessingPrescriptionImage &&
+                                !isAnalyzingPrescription &&
+                                !isSavingPrescription,
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),
                             shape = RoundedCornerShape(10.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -591,7 +633,12 @@ fun PrescriptionsScreen(
 
                         Spacer(modifier = Modifier.height(14.dp))
 
-                        Text(text = "Prescribed Medications:", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF172722))
+                        Text(
+                            text = "Prescribed Medications (${rx.medicationList.size}):",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF172722)
+                        )
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -633,7 +680,12 @@ fun PrescriptionsScreen(
         // Add / Review Prescription Dialog
         if (showAddPrescriptionDialog) {
             AlertDialog(
-                onDismissRequest = { showAddPrescriptionDialog = false },
+                onDismissRequest = {
+                    if (!isSavingPrescription) {
+                        showAddPrescriptionDialog = false
+                        resetPrescriptionDraft()
+                    }
+                },
                 title = {
                     Text("Record Prescription", fontWeight = FontWeight.ExtraBold, color = Color(0xFF172722), fontSize = 18.sp)
                 },
@@ -840,11 +892,13 @@ fun PrescriptionsScreen(
                 confirmButton = {
                     Button(
                         onClick = {
-                            if (inputMedications.isNotBlank() || scannedMedications.any { it.name.isNotBlank() }) {
-                                val reviewedMedicationNames = scannedMedications
+                            if (hasMedicationToSave) {
+                                val reviewedMedications = scannedMedications
+                                    .filter { it.name.isNotBlank() }
+                                val reviewedMedicationNames = reviewedMedications
                                     .map { "${it.name} ${it.dosage}".trim() }
                                     .filter(String::isNotBlank)
-                                val reviewedMedicationDetails = scannedMedications.joinToString("\n") { medication ->
+                                val reviewedMedicationDetails = reviewedMedications.joinToString("\n") { medication ->
                                     listOf(
                                         "Medication: ${medication.name}",
                                         "Strength: ${medication.dosage.ifBlank { "Not specified" }}",
@@ -862,35 +916,73 @@ fun PrescriptionsScreen(
                                         ?.let { "Reviewed medication details:\n$it" }
                                 ).joinToString("\n\n")
                                 coroutineScope.launch {
-                                    viewModel.addPrescription(
-                                        doctorName = inputDoctorName.ifBlank { "Attending Physician" },
-                                        clinicName = inputClinic.ifBlank { "Medical Facility" },
-                                        doctorSpecialty = inputSpecialty,
-                                        medicationsCsv = reviewedMedicationNames
-                                            .takeIf { it.isNotEmpty() }
-                                            ?.joinToString(", ")
-                                            ?: inputMedications,
-                                        instructions = savedInstructions,
-                                        rawOcrText = rawOcrText
-                                    ).onSuccess {
-                                        showAddPrescriptionDialog = false
-                                        Toast.makeText(context, "Prescription saved. Medication schedules are added separately after review.", Toast.LENGTH_LONG).show()
-                                    }.onFailure { error ->
-                                        Toast.makeText(context, error.message ?: "Prescription could not be saved.", Toast.LENGTH_LONG).show()
+                                    isSavingPrescription = true
+                                    try {
+                                        viewModel.addPrescription(
+                                            doctorName = inputDoctorName.ifBlank { "Attending Physician" },
+                                            clinicName = inputClinic.ifBlank { "Medical Facility" },
+                                            doctorSpecialty = inputSpecialty,
+                                            medicationsCsv = reviewedMedicationNames
+                                                .takeIf { it.isNotEmpty() }
+                                                ?.joinToString(", ")
+                                                ?: inputMedications,
+                                            instructions = savedInstructions,
+                                            rawOcrText = rawOcrText
+                                        ).onSuccess { prescription ->
+                                            showAddPrescriptionDialog = false
+                                            resetPrescriptionDraft()
+                                            val message = if (prescription.isSynced) {
+                                                "Prescription saved. Medication schedules are added separately after review."
+                                            } else {
+                                                "Prescription saved on this device. Cloud sync is pending and will retry when you reopen prescriptions."
+                                            }
+                                            Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+                                        }.onFailure { error ->
+                                            Toast.makeText(context, error.message ?: "Prescription could not be saved.", Toast.LENGTH_LONG).show()
+                                        }
+                                    } catch (error: CancellationException) {
+                                        throw error
+                                    } catch (error: Exception) {
+                                        Toast.makeText(
+                                            context,
+                                            error.message ?: "Prescription could not be saved. Please try again.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    } finally {
+                                        isSavingPrescription = false
                                     }
                                 }
                             }
                         },
-                        enabled = inputMedications.isNotBlank() || scannedMedications.any { it.name.isNotBlank() },
+                        enabled = !isSavingPrescription &&
+                            hasMedicationToSave,
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Text("Save Prescription", fontWeight = FontWeight.Bold)
+                        if (isSavingPrescription) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    color = Color.White,
+                                    strokeWidth = 2.dp
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Saving...", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            Text("Save Prescription", fontWeight = FontWeight.Bold)
+                        }
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { showAddPrescriptionDialog = false }) {
-                        Text("Cancel", color = Color(0xFF68766F))
+                    TextButton(
+                enabled = !isSavingPrescription,
+                onClick = {
+                    showAddPrescriptionDialog = false
+                    resetPrescriptionDraft()
+                }
+                    ) {
+                Text("Cancel", color = Color(0xFF68766F))
                     }
                 },
                 shape = RoundedCornerShape(20.dp),
@@ -981,7 +1073,15 @@ fun PastPrescriptionCard(
 
             Spacer(modifier = Modifier.height(10.dp))
 
-            // Pills tags
+            Text(
+                text = "Medications (${prescription.medicationList.size})",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF172722)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
