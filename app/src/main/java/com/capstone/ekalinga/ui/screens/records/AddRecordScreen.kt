@@ -2,10 +2,10 @@ package com.capstone.ekalinga.ui.screens.records
 
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.app.DatePickerDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,11 +23,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,20 +46,29 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
-import com.capstone.ekalinga.ui.components.GradientButton
-import com.capstone.ekalinga.ui.theme.LightPrimary
 import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,11 +80,19 @@ fun AddRecordScreen(
     val context = LocalContext.current
     val type by viewModel.type.collectAsState()
     val title by viewModel.title.collectAsState()
-    val value by viewModel.value.collectAsState()
-    val unit by viewModel.unit.collectAsState()
     val notes by viewModel.notes.collectAsState()
-    val statusBadge by viewModel.statusBadge.collectAsState()
+    val recordDate by viewModel.recordDate.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val selectedFileName by viewModel.selectedFileName.collectAsState()
+    var typeMenuExpanded by remember { mutableStateOf(false) }
+
+    val recordTypes = listOf(
+        "VITALS" to "Vitals",
+        "LAB_RESULTS" to "Lab Results",
+        "DOCTOR_VISIT" to "Doctor Visit",
+        "PROCEDURE" to "Procedure",
+        "OTHER" to "Other"
+    )
 
     LaunchedEffect(key1 = true) {
         viewModel.recordEvents.collect { event ->
@@ -80,6 +103,7 @@ fun AddRecordScreen(
                 is RecordEvent.SaveFailure -> {
                     Toast.makeText(context, event.message, Toast.LENGTH_LONG).show()
                 }
+                is RecordEvent.MetadataUpdatedSuccess -> Unit
             }
         }
     }
@@ -87,7 +111,7 @@ fun AddRecordScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Add Health Record", fontWeight = FontWeight.ExtraBold, color = Color(0xFF172722)) },
+                title = { Text("Upload Health Record", fontWeight = FontWeight.Bold, color = Color(0xFF172722)) },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color(0xFF172722))
@@ -96,7 +120,7 @@ fun AddRecordScreen(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.White)
             )
         },
-        containerColor = Color(0xFFF5F7F4)
+        containerColor = Color(0xFFF7FAFA)
     ) { paddingValues ->
         Column(
             modifier = modifier
@@ -111,7 +135,7 @@ fun AddRecordScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
-                    colors = CardDefaults.cardColors(containerColor = Color(0xFFEFF6FF)),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFFE7F4F4)),
                     shape = RoundedCornerShape(14.dp)
                 ) {
                     Row(
@@ -121,7 +145,7 @@ fun AddRecordScreen(
                         Icon(
                             imageVector = Icons.Default.UploadFile,
                             contentDescription = null,
-                            tint = Color(0xFF2563EB),
+                            tint = Color(0xFF0F7778),
                             modifier = Modifier.size(26.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
@@ -130,245 +154,230 @@ fun AddRecordScreen(
                                 text = "Family Upload Mode",
                                 fontWeight = FontWeight.ExtraBold,
                                 fontSize = 14.5.sp,
-                                color = Color(0xFF1E40AF)
+                                color = Color(0xFF0F5556)
                             )
                             Text(
                                 text = "Saving directly to linked Senior Citizen's digital records.",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = Color(0xFF2563EB)
+                                color = Color(0xFF356668)
                             )
                         }
                     }
                 }
             }
 
-            // Segmented/Chip Selector for Record Type
-            Text(
-                text = "Select Record Type",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF35463F),
-                modifier = Modifier.align(Alignment.Start)
+            FileUploadArea(
+                selectedFileName = selectedFileName,
+                onFileSelected = viewModel::onFileSelected
             )
-            Spacer(modifier = Modifier.height(10.dp))
-            
-            val typesList = listOf(
-                Pair("VITALS", "Vitals"),
-                Pair("LAB_RESULTS", "Lab"),
-                Pair("DOCTOR_VISIT", "Visit"),
-                Pair("OTHER", "Other")
-            )
+            Spacer(modifier = Modifier.height(18.dp))
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                typesList.forEach { (typeId, name) ->
-                    val selected = type == typeId
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(22.dp))
-                            .background(if (selected) Color(0xFF176653) else Color(0xFFE1E7E2))
-                            .clickable { viewModel.onTypeChanged(typeId) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = name,
-                            color = if (selected) Color.White else Color(0xFF1E293B),
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+            RecordFormFieldLabel("Record Title")
+            OutlinedTextField(
+                value = title,
+                onValueChange = viewModel::onTitleChanged,
+                placeholder = { Text("e.g. Doctor's Prescription", color = Color(0xFF9AA6B2)) },
+                singleLine = true,
+                colors = recordTextFieldColors(),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(modifier = Modifier.height(14.dp))
+
+            RecordFormFieldLabel("Record Type")
+            Box {
+                OutlinedTextField(
+                    value = recordTypes.firstOrNull { it.first == type }?.second ?: type,
+                    onValueChange = {},
+                    readOnly = true,
+                    leadingIcon = {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = Color(0xFF0F7778))
+                    },
+                    trailingIcon = {
+                        IconButton(onClick = { typeMenuExpanded = true }) {
+                            Icon(Icons.Default.ExpandMore, contentDescription = "Choose record type")
+                        }
+                    },
+                    colors = recordTextFieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DropdownMenu(
+                    expanded = typeMenuExpanded,
+                    onDismissRequest = { typeMenuExpanded = false }
+                ) {
+                    recordTypes.forEach { (typeId, label) ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = {
+                                viewModel.onTypeChanged(typeId)
+                                typeMenuExpanded = false
+                            }
                         )
                     }
                 }
             }
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Form inputs
+            RecordFormFieldLabel("Date")
+            val dateLabel = remember(recordDate) {
+                SimpleDateFormat("MMM dd, yyyy", Locale.getDefault()).format(Date(recordDate))
+            }
+            val openDatePicker = {
+                val calendar = Calendar.getInstance().apply { timeInMillis = recordDate }
+                DatePickerDialog(
+                    context,
+                    { _, year, month, dayOfMonth ->
+                        calendar.set(year, month, dayOfMonth)
+                        viewModel.onRecordDateChanged(calendar.timeInMillis)
+                    },
+                    calendar.get(Calendar.YEAR),
+                    calendar.get(Calendar.MONTH),
+                    calendar.get(Calendar.DAY_OF_MONTH)
+                ).show()
+            }
             OutlinedTextField(
-                value = title,
-                onValueChange = { viewModel.onTitleChanged(it) },
-                label = { Text("Record Title (e.g. Blood Pressure)", color = Color(0xFF4E5D55)) },
+                value = dateLabel,
+                onValueChange = {},
+                readOnly = true,
                 singleLine = true,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color(0xFF172722),
-                    unfocusedTextColor = Color(0xFF172722),
-                    focusedBorderColor = LightPrimary,
-                    unfocusedBorderColor = Color(0xFF94A3B8)
-                ),
+                placeholder = { Text("Record date") },
+                trailingIcon = {
+                    IconButton(onClick = openDatePicker) {
+                        Icon(Icons.Default.CalendarToday, contentDescription = "Choose record date")
+                    }
+                },
+                colors = recordTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                OutlinedTextField(
-                    value = value,
-                    onValueChange = { viewModel.onValueChanged(it) },
-                    label = { Text("Value (e.g. 120)", color = Color(0xFF4E5D55)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF172722),
-                        unfocusedTextColor = Color(0xFF172722),
-                        focusedBorderColor = LightPrimary,
-                        unfocusedBorderColor = Color(0xFF94A3B8)
-                    ),
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = unit,
-                    onValueChange = { viewModel.onUnitChanged(it) },
-                    label = { Text("Unit (e.g. mmHg)", color = Color(0xFF4E5D55)) },
-                    singleLine = true,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedTextColor = Color(0xFF172722),
-                        unfocusedTextColor = Color(0xFF172722),
-                        focusedBorderColor = LightPrimary,
-                        unfocusedBorderColor = Color(0xFF94A3B8)
-                    ),
-                    modifier = Modifier.weight(0.8f)
-                )
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // Digital Document Upload (New Feature)
-            Text(
-                text = "Attach Medical Document",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF35463F),
-                modifier = Modifier.align(Alignment.Start)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val context = LocalContext.current
-            val filePicker = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.GetContent()
-            ) { uri: Uri? ->
-                if (uri != null) {
-                    val cursor = context.contentResolver.query(uri, null, null, null, null)
-                    cursor?.use {
-                        if (it.moveToFirst()) {
-                            val nameIdx = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                            if (nameIdx != -1) {
-                                val name = it.getString(nameIdx)
-                                viewModel.onFileSelected(uri, name)
-                            }
-                        }
-                    }
-                }
-            }
-
-            val selectedFileName by viewModel.selectedFileName.collectAsState()
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .border(1.5.dp, Color(0xFF176653).copy(alpha = 0.2f), RoundedCornerShape(16.dp))
-                    .background(Color(0xFFF5F7F4))
-                    .clickable { filePicker.launch("*/*") }
-                    .padding(vertical = 16.dp, horizontal = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = if (selectedFileName != null) Icons.Default.CheckCircle else Icons.Default.UploadFile,
-                        contentDescription = null,
-                        tint = if (selectedFileName != null) Color(0xFF16A34A) else Color(0xFF68766F),
-                        modifier = Modifier.size(22.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text(
-                        text = selectedFileName ?: "Select Laboratory Result / PDF / Image",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (selectedFileName != null) Color(0xFF1E293B) else Color(0xFF68766F)
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            // Condition Status Selector
-            Text(
-                text = "Clinical Status",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color(0xFF35463F),
-                modifier = Modifier.align(Alignment.Start)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
-
-            val statusList = listOf("Normal", "Elevated", "High", "Critical")
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                statusList.forEach { status ->
-                    val selected = statusBadge == status
-                    val color = when(status) {
-                        "Normal" -> Color(0xFF16A34A)
-                        "Elevated" -> Color(0xFFD97706)
-                        "High" -> Color(0xFFEA580C)
-                        "Critical" -> Color(0xFFDC2626)
-                        else -> Color(0xFF176653)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(40.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) color else Color(0xFFF1F5F9))
-                            .border(1.dp, if (selected) color else Color(0xFFE1E7E2), RoundedCornerShape(12.dp))
-                            .clickable { viewModel.onStatusChanged(status) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = status,
-                            color = if (selected) Color.White else Color(0xFF4E5D55),
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
-                        )
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(14.dp))
+            RecordFormFieldLabel("Notes (Optional)")
 
             OutlinedTextField(
                 value = notes,
                 onValueChange = { viewModel.onNotesChanged(it) },
-                label = { Text("Notes & Details (Optional)", color = Color(0xFF4E5D55)) },
+                placeholder = { Text("Add additional notes...", color = Color(0xFF9AA6B2)) },
                 minLines = 3,
                 maxLines = 5,
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedTextColor = Color(0xFF172722),
-                    unfocusedTextColor = Color(0xFF172722),
-                    focusedBorderColor = LightPrimary,
-                    unfocusedBorderColor = Color(0xFF94A3B8)
-                ),
+                colors = recordTextFieldColors(),
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(36.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             if (isLoading) {
-                CircularProgressIndicator(color = LightPrimary)
+                CircularProgressIndicator(color = Color(0xFF0F7778))
             } else {
-                GradientButton(
-                    text = "Save Record",
+                Button(
                     onClick = { viewModel.addRecord() },
-                    enabled = title.isNotBlank() && (value.isNotBlank() || selectedFileName != null || notes.isNotBlank())
-                )
+                    enabled = title.isNotBlank() && (selectedFileName != null || notes.isNotBlank()),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F7778)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp)
+                ) {
+                    Icon(Icons.Default.UploadFile, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Upload", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
 }
+
+@Composable
+private fun FileUploadArea(
+    selectedFileName: String?,
+    onFileSelected: (Uri?, String?) -> Unit
+) {
+    val context = LocalContext.current
+    val filePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri ->
+        if (uri != null) {
+            val name = context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (column >= 0) cursor.getString(column) else null
+                } else {
+                    null
+                }
+            } ?: run {
+                val extension = context.contentResolver.getType(uri)
+                    ?.substringAfter('/', "")
+                    ?.takeIf(String::isNotBlank)
+                if (extension == null) "health-record" else "health-record.$extension"
+            }
+            onFileSelected(uri, name)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(218.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(Color.White)
+            .drawBehind {
+                drawRoundRect(
+                    color = Color(0xFF0F7778),
+                    cornerRadius = CornerRadius(16.dp.toPx()),
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(
+                            floatArrayOf(10.dp.toPx(), 7.dp.toPx())
+                        )
+                    )
+                )
+            }
+            .clickable { filePicker.launch("*/*") }
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Default.UploadFile,
+            contentDescription = null,
+            tint = Color(0xFF0F7778),
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = selectedFileName ?: "Tap to upload a file",
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF172722),
+            maxLines = 1
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "You can upload a photo or PDF of your prescription or health record.",
+            fontSize = 13.sp,
+            color = Color(0xFF68766F),
+            lineHeight = 18.sp
+        )
+        Text(
+            text = "Other formats depend on your upload service.",
+            fontSize = 12.sp,
+            color = Color(0xFF68766F)
+        )
+    }
+}
+
+@Composable
+private fun RecordFormFieldLabel(label: String) {
+    Text(
+        text = label,
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Medium,
+        color = Color(0xFF172722),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+    )
+}
+
+@Composable
+private fun recordTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedTextColor = Color(0xFF172722),
+    unfocusedTextColor = Color(0xFF172722),
+    focusedBorderColor = Color(0xFF0F7778),
+    unfocusedBorderColor = Color(0xFFD8E0E2)
+)

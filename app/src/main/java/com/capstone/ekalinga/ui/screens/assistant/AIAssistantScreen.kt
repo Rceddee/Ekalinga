@@ -147,7 +147,7 @@ fun AIAssistantScreen(
             // 1. Standardized E-KALINGA Header with Live Beacon
             EkaligaHeader(
                 title = "AI Health Assistant",
-                subtitle = "SENIORCARE AI",
+                subtitle = "E-KALINGA",
                 userInitials = userInitials,
                 unreadNotifications = unreadCount,
                 onProfileClick = { navController.navigate(Screen.Profile.route) },
@@ -652,4 +652,3 @@ private fun SuggestionChip(
         )
     }
 }
-

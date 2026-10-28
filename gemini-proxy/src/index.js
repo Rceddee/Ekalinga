@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from "jose";
+import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from "jose";
 
 const FIREBASE_JWKS = createRemoteJWKSet(
   new URL("https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com")
@@ -6,6 +6,11 @@ const FIREBASE_JWKS = createRemoteJWKSet(
 const MAX_REQUEST_BYTES = 5 * 1024 * 1024;
 const MAX_TEXT_LENGTH = 30_000;
 const MAX_CHAT_TURNS = 12;
+const GOOGLE_OAUTH_URL = "https://oauth2.googleapis.com/token";
+const FIRESTORE_SCOPE = "https://www.googleapis.com/auth/datastore";
+const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
+let cachedServiceToken;
+let cachedServiceTokenExpiresAt = 0;
 
 const CHAT_INSTRUCTION = [
   "You are E-KALINGA, a helpful general-purpose assistant with extra care for senior health questions.",
@@ -55,6 +60,7 @@ async function authenticate(request, projectId) {
     return payload.sub;
   } catch (error) {
     if (error instanceof RequestError) throw error;
+    console.warn("Firebase authentication token rejected", error?.code ?? "verification_error");
     throw new RequestError(401, "Authentication is required.");
   }
 }
@@ -123,6 +129,276 @@ function createGeminiRequest(body) {
   throw new RequestError(400, "The AI request is invalid.");
 }
 
+async function getGoogleAccessToken(serviceAccount) {
+  if (cachedServiceToken && Date.now() < cachedServiceTokenExpiresAt - 60_000) {
+    return cachedServiceToken;
+  }
+
+  const privateKey = await importPKCS8(serviceAccount.private_key, "RS256");
+  const assertion = await new SignJWT({ scope: `${FIRESTORE_SCOPE} ${FCM_SCOPE}` })
+    .setProtectedHeader({ alg: "RS256", typ: "JWT" })
+    .setIssuer(serviceAccount.client_email)
+    .setSubject(serviceAccount.client_email)
+    .setAudience(GOOGLE_OAUTH_URL)
+    .setIssuedAt()
+    .setExpirationTime("1h")
+    .sign(privateKey);
+  const response = await fetch(GOOGLE_OAUTH_URL, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion
+    })
+  });
+  if (!response.ok) {
+    throw new Error(`Google access token request failed (${response.status}).`);
+  }
+  const result = await response.json();
+  if (typeof result.access_token !== "string" || !Number.isFinite(result.expires_in)) {
+    throw new Error("Google access token response was invalid.");
+  }
+  cachedServiceToken = result.access_token;
+  cachedServiceTokenExpiresAt = Date.now() + result.expires_in * 1000;
+  return cachedServiceToken;
+}
+
+async function firestoreDocument(projectId, path, accessToken) {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(`Firestore document read failed (${response.status}).`);
+  return response.json();
+}
+
+async function firestoreCollection(projectId, path, accessToken) {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}?pageSize=100`;
+  const response = await fetch(url, {
+    headers: { Authorization: `Bearer ${accessToken}` }
+  });
+  if (!response.ok) throw new Error(`Firestore collection read failed (${response.status}).`);
+  const result = await response.json();
+  return Array.isArray(result.documents) ? result.documents : [];
+}
+
+function firestoreString(document, field) {
+  const value = document?.fields?.[field];
+  return typeof value?.stringValue === "string" ? value.stringValue : "";
+}
+
+async function dispatchSOSFamilyAlert(uid, body, env) {
+  if (typeof body.incidentId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.incidentId)) {
+    throw new RequestError(400, "The SOS incident is invalid.");
+  }
+  if (typeof env.FCM_SERVICE_ACCOUNT_JSON !== "string" || env.FCM_SERVICE_ACCOUNT_JSON.length === 0) {
+    throw new RequestError(503, "Family push alerts are not configured on the server.");
+  }
+
+  try {
+    const accessToken = await getSOSServiceToken(env);
+    const incident = await firestoreDocument(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/sosIncidents/${body.incidentId}`,
+      accessToken
+    );
+    if (
+      !incident ||
+      firestoreString(incident, "seniorUserId") !== uid ||
+      firestoreString(incident, "status") !== "ACTIVE"
+    ) {
+      throw new RequestError(404, "The active SOS incident could not be found.");
+    }
+
+    const members = await firestoreCollection(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/familyMembers`,
+      accessToken
+    );
+    const recipientTokens = new Set();
+    for (const member of members) {
+      if (member.fields?.canAccessSOS?.booleanValue !== true) continue;
+      const memberUid = member.name?.split("/").at(-1);
+      if (!memberUid) continue;
+      const profile = await firestoreDocument(
+        env.FIREBASE_PROJECT_ID,
+        `users/${memberUid}`,
+        accessToken
+      );
+      if (
+        firestoreString(profile, "role") !== "FAMILY" ||
+        firestoreString(profile, "linkedSeniorId") !== uid
+      ) continue;
+
+      const tokenDocuments = await firestoreCollection(
+        env.FIREBASE_PROJECT_ID,
+        `users/${memberUid}/fcmTokens`,
+        accessToken
+      );
+      for (const tokenDocument of tokenDocuments) {
+        const token = firestoreString(tokenDocument, "token");
+        if (token) recipientTokens.add(token);
+      }
+    }
+
+    let sent = 0;
+    for (const token of recipientTokens) {
+      const response = await sendFCMData(accessToken, env.FIREBASE_PROJECT_ID, token, {
+        type: "SOS",
+        incidentId: body.incidentId,
+        seniorUserId: uid,
+        seniorName: firestoreString(incident, "seniorName"),
+        locationLabel: firestoreString(incident, "locationLabel"),
+        latitude: incident.fields?.latitude?.doubleValue?.toString() ?? "",
+        longitude: incident.fields?.longitude?.doubleValue?.toString() ?? ""
+      });
+      if (response.ok) {
+        sent += 1;
+      } else {
+        await response.body?.cancel();
+        console.error(`FCM send failed (${response.status}).`);
+      }
+    }
+    return jsonResponse({ sent, attempted: recipientTokens.size });
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    console.error(`SOS family alert dispatch failed: ${error.message}`);
+    throw new RequestError(502, "Family push alerts could not be sent.");
+  }
+}
+
+async function getSOSServiceToken(env) {
+  if (typeof env.FCM_SERVICE_ACCOUNT_JSON !== "string" || env.FCM_SERVICE_ACCOUNT_JSON.length === 0) {
+    throw new RequestError(503, "Family push alerts are not configured on the server.");
+  }
+  let serviceAccount;
+  try {
+    serviceAccount = JSON.parse(env.FCM_SERVICE_ACCOUNT_JSON);
+  } catch {
+    throw new RequestError(503, "Family push alerts are not configured correctly.");
+  }
+  if (
+    serviceAccount.project_id !== env.FIREBASE_PROJECT_ID ||
+    typeof serviceAccount.client_email !== "string" ||
+    typeof serviceAccount.private_key !== "string"
+  ) {
+    throw new RequestError(503, "Family push alerts are not configured correctly.");
+  }
+  return getGoogleAccessToken(serviceAccount);
+}
+
+async function sendFCMData(accessToken, projectId, token, data) {
+  return fetch(
+    `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/messages:send`,
+    {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        message: {
+          token,
+          android: { priority: "HIGH", ttl: "86400s" },
+          data
+        }
+      })
+    }
+  );
+}
+
+async function acknowledgeSOSFamilyAlert(uid, body, env) {
+  if (
+    typeof body.incidentId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(body.incidentId) ||
+    typeof body.seniorUserId !== "string" ||
+    !/^[A-Za-z0-9_-]{1,128}$/.test(body.seniorUserId)
+  ) {
+    throw new RequestError(400, "The SOS acknowledgement is invalid.");
+  }
+
+  try {
+    const accessToken = await getSOSServiceToken(env);
+    const path = `users/${body.seniorUserId}/sosIncidents/${body.incidentId}`;
+    const incident = await firestoreDocument(env.FIREBASE_PROJECT_ID, path, accessToken);
+    if (
+      !incident ||
+      firestoreString(incident, "seniorUserId") !== body.seniorUserId ||
+      firestoreString(incident, "status") !== "ACTIVE" ||
+      firestoreString(incident, "acknowledgedByUid") !== uid
+    ) {
+      throw new RequestError(403, "The SOS acknowledgement could not be verified.");
+    }
+
+    const membership = await firestoreDocument(
+      env.FIREBASE_PROJECT_ID,
+      `users/${body.seniorUserId}/familyMembers/${uid}`,
+      accessToken
+    );
+    const profile = await firestoreDocument(env.FIREBASE_PROJECT_ID, `users/${uid}`, accessToken);
+    if (
+      membership?.fields?.canAccessSOS?.booleanValue !== true ||
+      firestoreString(profile, "role") !== "FAMILY" ||
+      firestoreString(profile, "linkedSeniorId") !== body.seniorUserId
+    ) {
+      throw new RequestError(403, "The SOS acknowledgement could not be verified.");
+    }
+
+    const recipientTokens = new Set();
+    const familyMembers = await firestoreCollection(
+      env.FIREBASE_PROJECT_ID,
+      `users/${body.seniorUserId}/familyMembers`,
+      accessToken
+    );
+    const eligibleFamilyIds = new Set(
+      familyMembers
+        .filter((member) => member.fields?.canAccessSOS?.booleanValue === true)
+        .map((member) => member.name?.split("/").at(-1))
+        .filter(Boolean)
+    );
+    eligibleFamilyIds.add(body.seniorUserId);
+    for (const recipientUid of eligibleFamilyIds) {
+      const tokenDocuments = await firestoreCollection(
+        env.FIREBASE_PROJECT_ID,
+        `users/${recipientUid}/fcmTokens`,
+        accessToken
+      );
+      for (const tokenDocument of tokenDocuments) {
+        const token = firestoreString(tokenDocument, "token");
+        if (token) recipientTokens.add(token);
+      }
+    }
+
+    let sent = 0;
+    for (const token of recipientTokens) {
+      const response = await sendFCMData(
+        accessToken,
+        env.FIREBASE_PROJECT_ID,
+        token,
+        { type: "SOS_ACK", incidentId: body.incidentId }
+      );
+      if (response.ok) {
+        sent += 1;
+      } else {
+        await response.body?.cancel();
+        console.error(`FCM acknowledgement send failed (${response.status}).`);
+      }
+    }
+    return jsonResponse({ sent, attempted: recipientTokens.size });
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    console.error(`SOS acknowledgement dispatch failed: ${error.message}`);
+    throw new RequestError(502, "SOS acknowledgement alerts could not be sent.");
+  }
+}
+
 export default {
   async fetch(request, env) {
     if (request.method !== "POST") {
@@ -150,10 +426,6 @@ export default {
     if (contentLength > MAX_REQUEST_BYTES) {
       return jsonResponse({ error: "The AI request is too large." }, 413);
     }
-    if (typeof env.GEMINI_API_KEY !== "string" || env.GEMINI_API_KEY.length === 0) {
-      return jsonResponse({ error: "The AI service is not configured." }, 503);
-    }
-
     try {
       const rawBody = await request.text();
       if (new TextEncoder().encode(rawBody).byteLength > MAX_REQUEST_BYTES) {
@@ -161,6 +433,15 @@ export default {
       }
 
       const body = JSON.parse(rawBody);
+      if (body?.action === "sos-dispatch") {
+        return await dispatchSOSFamilyAlert(uid, body, env);
+      }
+      if (body?.action === "sos-ack") {
+        return await acknowledgeSOSFamilyAlert(uid, body, env);
+      }
+      if (typeof env.GEMINI_API_KEY !== "string" || env.GEMINI_API_KEY.length === 0) {
+        return jsonResponse({ error: "The AI service is not configured." }, 503);
+      }
       const geminiBody = createGeminiRequest(body);
       const response = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(env.GEMINI_MODEL)}:generateContent`,
@@ -183,7 +464,24 @@ export default {
       );
 
       if (!response.ok) {
-        return jsonResponse({ error: "The AI service could not complete the request." }, 502);
+        const errorBody = await response.text();
+        let providerMessage;
+        try {
+          const parsedError = JSON.parse(errorBody);
+          if (typeof parsedError.error?.message === "string") {
+            providerMessage = parsedError.error.message;
+          }
+        } catch (error) {
+          if (!(error instanceof SyntaxError)) throw error;
+        }
+
+        const detail = providerMessage?.replace(/\s+/g, " ").trim().slice(0, 240);
+        console.error(
+          `Gemini API request failed (${response.status})${detail ? `: ${detail}` : ""}`
+        );
+        return jsonResponse({
+          error: `Gemini API request failed (HTTP ${response.status})${detail ? `: ${detail}` : "."}`
+        }, 502);
       }
 
       const result = await response.json();

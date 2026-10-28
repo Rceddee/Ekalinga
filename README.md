@@ -10,7 +10,7 @@ E-KALINGA is an Android health-management application designed to help older adu
 - **Appointments:** Organize upcoming appointments and reminders.
 - **Family Connect:** Link a family account to a senior's account and share permitted health information.
 - **AI health assistant:** Ask general questions or questions about the user's available health context. An authenticated Cloudflare Worker proxies requests to Gemini; the Gemini API key stays in a Worker secret rather than in the Android app.
-- **Emergency support:** Prepare an emergency message for the user's SMS app. The user reviews and sends it; the app does not confirm delivery.
+- **Emergency support:** Send a concise SOS text from the senior's SIM and share an active incident with linked family members.
 
 Health information and AI-generated answers are for informational support, not diagnosis or a substitute for care from a qualified clinician. The app does not prescribe medicines or decide medication doses.
 
@@ -76,7 +76,7 @@ Release signing files and credentials must remain outside source control.
 
 ## Deploying the Gemini proxy
 
-The proxy source and deployment instructions are in [`gemini-proxy/`](./gemini-proxy/). The Worker checks Firebase ID tokens against the configured Firebase project, validates supported requests, enforces a per-user rate limit, and forwards prompts to Gemini. Store the Gemini API key using Cloudflare Worker secrets; never add it to Android `BuildConfig`, source files, command history, or Git.
+The proxy source and deployment instructions are in [`gemini-proxy/`](./gemini-proxy/). The Worker checks Firebase ID tokens against the configured Firebase project, validates supported requests, enforces a per-user rate limit, and forwards prompts to Gemini. It also dispatches family SOS push alerts through FCM when its `FCM_SERVICE_ACCOUNT_JSON` Cloudflare secret is configured. Keep all service credentials in Worker secrets; never add them to Android `BuildConfig`, source files, command history, or Git.
 
 Before deploying the proxy, set `FIREBASE_PROJECT_ID` in `gemini-proxy/wrangler.toml` to the same project ID configured in `app/google-services.json`; otherwise the Worker rejects that project's ID tokens.
 
@@ -85,6 +85,8 @@ See [`SETUP_GUIDE.md`](./SETUP_GUIDE.md) for the detailed Firebase, local config
 ## Family Connect security rules
 
 Family Connect uses Firestore-only one-time invites, so it does not require Cloud Functions or Cloud Functions billing. Configure `firestore.rules` for the Firebase project and test the rules in the Firestore Emulator before deployment. Invite codes are high-entropy random values stored as document IDs; Firestore Rules cannot hash them or rate-limit guesses, so codes should only be shared with the intended family member and expire after 15 minutes.
+
+SOS creates a Firestore incident visible to SOS-authorized linked family members, supports acknowledgement, sends a high-priority FCM alert through the Cloudflare Worker, and shares location while the senior's SOS foreground service runs. The Family Dashboard displays the active SOS coordinates on an interactive OpenStreetMap map. Emergency-contact SMS contains a short call-for-help message without a map link; map access is available to linked family in the app. SMS uses Android's `SEND_SMS` permission and the senior's SIM; carrier charges may apply, and Android submission does not guarantee delivery. OpenStreetMap map tiles require internet access and follow the public tile service's usage policy. See [`SETUP_GUIDE.md`](./SETUP_GUIDE.md) for FCM service-account setup and Android distribution limitations.
 
 ## Tests
 

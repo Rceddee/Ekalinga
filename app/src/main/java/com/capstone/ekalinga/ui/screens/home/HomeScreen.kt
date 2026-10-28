@@ -124,7 +124,7 @@ fun HomeScreen(
             // Standardized E-KALINGA Header with live beacon
             EkaligaHeader(
                 title = "My Health Dashboard",
-                subtitle = "SENIORCARE AI",
+                subtitle = "E-KALINGA",
                 userInitials = userInitials,
                 unreadNotifications = unreadCount,
                 onProfileClick = { navController.navigate(Screen.Profile.route) },

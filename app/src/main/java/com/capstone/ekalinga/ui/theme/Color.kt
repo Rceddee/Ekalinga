@@ -120,7 +120,7 @@ val CardGlowBorder = Color(0x1F00796B)
 val SubtleCardBorder = Color(0xFFE1E7E2)
 val DarkBorder = Color(0xFF35463F)
 
-// Senior Care Status Badges (Background, Text, Border)
+// Health status badges (background, text, border)
 object SeniorStatusColors {
     val NormalBg = Color(0xFFE8F3EC)
     val NormalText = Color(0xFF285C43)

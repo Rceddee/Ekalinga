@@ -3,6 +3,8 @@ package com.capstone.ekalinga.controller
 import android.content.Context
 import com.capstone.ekalinga.data.repository.AuthRepository
 import com.capstone.ekalinga.data.repository.EmergencyRepository
+import com.capstone.ekalinga.data.repository.SOSIncidentRepository
+import com.capstone.ekalinga.data.remote.SOSPushClient
 import com.google.android.gms.location.FusedLocationProviderClient
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -24,23 +26,32 @@ class SOSControllerTest {
         authRepository = mockk()
         fusedLocationClient = mockk()
         context = mockk()
-        sosController = SOSController(emergencyRepository, authRepository, fusedLocationClient, context)
+        sosController = SOSController(
+            emergencyRepository,
+            authRepository,
+            fusedLocationClient,
+            context,
+            mockk<SOSIncidentRepository>(),
+            mockk<SOSPushClient>()
+        )
     }
 
     @Test
-    fun `buildSOSMessage returns correctly formatted string`() {
-        val userName = "Juan"
-        val lat = 14.5995
-        val lng = 120.9842
-        val address = "Manila, Philippines"
-        val contactCount = 2
+    fun `buildSOSMessage is concise and contains no map link`() {
+        val message = sosController.buildSOSMessage("Juan")
         
-        val message = sosController.buildSOSMessage(userName, lat, lng, contactCount, address)
-        
-        assertTrue(message.contains("EMERGENCY ALERT: Juan"))
-        assertTrue(message.contains("Manila, Philippines"))
-        assertTrue(message.contains("maps.google.com/?q=14.5995,120.9842"))
-        assertTrue(message.contains("2 emergency contacts"))
+        assertTrue(message.contains("SOS: Juan needs urgent help"))
+        assertTrue(message.contains("Please call now"))
+        assertTrue(!message.contains("http"))
+        assertTrue(message.length < 160)
+    }
+
+    @Test
+    fun `buildSOSMessage does not include location details`() {
+        val message = sosController.buildSOSMessage("Juan")
+
+        assertTrue(message.contains("SOS: Juan needs urgent help"))
+        assertTrue(!message.contains("Location unavailable"))
     }
 
     @Test

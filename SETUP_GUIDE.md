@@ -96,6 +96,35 @@ Complete Step 4 first. Set `FIREBASE_PROJECT_ID` in `gemini-proxy/wrangler.toml`
 
 The Worker verifies Firebase ID tokens, applies a per-user request limit, validates input sizes, and sends prompts directly to Gemini without logging them. The Cloudflare Workers free tier has usage limits, and Gemini API usage may incur charges depending on the Google account's quota and billing settings. Rotate any Gemini API key that was previously included in a distributed APK before storing its replacement as a Worker secret.
 
+The Worker is placed near Google Cloud's Singapore region (`asia-southeast1`), an option available on Cloudflare Workers Free. This keeps the proxy's upstream request near the Philippines and other supported Southeast Asian locations. It does not override Google API account or regional eligibility.
+
+### SOS push configuration (after completing Firebase setup)
+
+The SOS Worker route sends Firebase Cloud Messaging (FCM) alerts to linked Family accounts with SOS access. FCM itself has no per-message Firebase charge and this flow does not use Cloud Functions. The Worker needs a Google service-account credential stored only as a Cloudflare secret so it can read SOS-authorized family links/device tokens and send FCM messages.
+
+1. In Google Cloud Console for the Firebase project, enable the **Firebase Cloud Messaging API**.
+2. Create a dedicated service account and grant only the permissions needed to read Firestore (`Cloud Datastore Viewer`) and send FCM (`Firebase Cloud Messaging API Admin`). Do not use a user account key or the Firebase Admin SDK credential in the Android app.
+3. Create a JSON key for that service account, then store the entire JSON securely as a Cloudflare Worker secret from `gemini-proxy/`:
+
+   ```powershell
+   npx wrangler secret put FCM_SERVICE_ACCOUNT_JSON
+   ```
+
+   Paste the JSON only into Wrangler's interactive prompt. Do not commit it, add it to `wrangler.toml`, or include it in the Android app. Remove any temporary local copy after upload and rotate/revoke the key if it is exposed.
+4. Run the Firestore rules tests first, then deploy the rules and Worker:
+
+   ```powershell
+   firebase emulators:exec --only firestore --project demo-ekalinga "npm test --prefix firestore-tests"
+   firebase deploy --only firestore:rules --project <your-firebase-project-id>
+   npx wrangler deploy
+   ```
+
+   The app uses the same `GEMINI_PROXY_URL`; the Worker routes SOS dispatch separately from AI requests. Build a new Android release after the Worker and rules are ready.
+
+Family members must sign in to the app, have notifications enabled, and have SOS access granted by the senior to receive push alerts. FCM is not SMS and needs internet connectivity. Persistent sound depends on each device's notification permission, channel settings, Do Not Disturb, and battery/background restrictions.
+
+The senior's phone can submit SMS directly through its SIM after the user grants Android's SMS permission. Carrier SMS charges may apply; submission by Android is not proof of delivery. This `SEND_SMS` permission is intended for direct Firebase App Distribution testing. Google Play restricts SMS permissions and would require a separate policy review/approval before any Play Store release.
+
 ### Step 4: Set Up Firebase (`google-services.json`)
 1. Go to the [Firebase Console](https://console.firebase.google.com/).
 2. Create or select the Firebase project that will be used by this app and the Gemini proxy.
@@ -109,7 +138,7 @@ The Worker verifies Firebase ID tokens, applies a per-user request limit, valida
 
 ### Step 5: Configure secure Family Connect rules
 
-Family linking uses Firestore-only one-time invites; Cloud Functions and Cloud Functions billing are not required. The senior creates a high-entropy invite code that expires after 15 minutes. A family member redeems it in one atomic Firestore batch that marks the invite used, creates the membership and limited senior summary, and updates the family link. The rules permit family members to read and upload senior records, appointments, and medications only when the senior has enabled the corresponding sharing permission.
+Family linking uses Firestore-only one-time invites; Cloud Functions and Cloud Functions billing are not required. The senior creates a high-entropy invite code that expires after 15 minutes. A family member redeems it in one atomic Firestore batch that marks the invite used, creates the membership and limited senior summary, and updates the family link. The rules permit family members to read and upload senior records, appointments, medications, and active SOS incident data only when the senior has enabled the corresponding sharing permission.
 
 1. Review `firestore.rules` and test it with the Firestore Emulator:
 

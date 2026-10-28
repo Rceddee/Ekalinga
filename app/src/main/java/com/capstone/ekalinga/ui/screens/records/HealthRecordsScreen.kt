@@ -1,7 +1,5 @@
 package com.capstone.ekalinga.ui.screens.records
 
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -15,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -53,8 +52,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -75,7 +74,6 @@ fun HealthRecordsScreen(
     viewModel: RecordsViewModel = hiltViewModel()
 ) {
     val records by viewModel.records.collectAsState()
-    val healthSummary by viewModel.healthSummary.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
 
@@ -99,7 +97,7 @@ fun HealthRecordsScreen(
                 currentRoute = Screen.Records.route
             )
         },
-        containerColor = Color(0xFFF5F7F4)
+        containerColor = Color(0xFFF7FAFA)
     ) { paddingValues ->
         Column(
             modifier = modifier
@@ -108,8 +106,8 @@ fun HealthRecordsScreen(
         ) {
             // E-KALINGA Header
             EkaligaHeader(
-                title = "Health Records",
-                subtitle = "CLINICAL BIOMARKERS",
+                title = "Digital Health Records",
+                subtitle = "E-KALINGA",
                 userInitials = currentUser?.getInitials() ?: "EK",
                 unreadNotifications = unreadCount,
                 onProfileClick = { navController.navigate(Screen.Profile.route) },
@@ -124,7 +122,7 @@ fun HealthRecordsScreen(
                 // Digital Health Records Vault Hero Card
                 item {
                     Card(
-                        shape = RoundedCornerShape(22.dp),
+                        shape = RoundedCornerShape(20.dp),
                         colors = CardDefaults.cardColors(containerColor = Color.White),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -140,20 +138,20 @@ fun HealthRecordsScreen(
                                         modifier = Modifier
                                             .size(40.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFE7F1EB)),
+                                            .background(Color(0xFFE7F4F4)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             Icons.Default.Description,
                                             contentDescription = null,
-                                            tint = Color(0xFF176653),
+                                            tint = Color(0xFF0F7778),
                                             modifier = Modifier.size(22.dp)
                                         )
                                     }
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
                                         text = "Digital Health Records",
-                                        fontSize = 16.sp,
+                                        fontSize = 18.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         color = Color(0xFF172722)
                                     )
@@ -167,32 +165,24 @@ fun HealthRecordsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "${records.size} documents & lab results stored",
+                                    text = "Store and manage your prescriptions and other health-related documents.",
                                     modifier = Modifier.weight(1f),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Normal,
                                     color = Color(0xFF4E5D55)
                                 )
                                 Button(
                                     onClick = { navController.navigate(Screen.AddRecord.route) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF176653)),
-                                    shape = RoundedCornerShape(12.dp),
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    modifier = Modifier.height(38.dp)
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F7778)),
+                                    shape = RoundedCornerShape(14.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.heightIn(min = 52.dp)
                                 ) {
-                                    Icon(Icons.Default.UploadFile, null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Upload", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                                    Icon(Icons.Default.UploadFile, "Upload record", modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Upload Record", fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
-
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Keep all your previous and recent laboratory test results, doctor slips, and medical certificates organized digitally in one safe place.",
-                                fontSize = 12.5.sp,
-                                color = Color(0xFF68766F),
-                                lineHeight = 17.sp
-                            )
                         }
                     }
                     Spacer(modifier = Modifier.height(18.dp))
@@ -211,9 +201,9 @@ fun HealthRecordsScreen(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(20.dp))
-                                    .background(if (isSelected) Color(0xFF176653) else Color(0xFFE1E7E2))
+                                    .background(if (isSelected) Color(0xFF0F7778) else Color(0xFFE8EEEE))
                                     .clickable { selectedCategory = cat }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    .padding(horizontal = 16.dp, vertical = 16.dp)
                             ) {
                                 Text(
                                     text = cat,
@@ -273,6 +263,11 @@ fun HealthRecordsScreen(
                     items(filteredRecords) { record ->
                         HealthRecordItemCard(
                             record = record,
+                            onClick = {
+                                navController.navigate(
+                                    "${Screen.RecordDetails.route}?recordId=${record.id}"
+                                )
+                            },
                             onDelete = { viewModel.deleteRecord(record.id) }
                         )
                     }
@@ -287,6 +282,7 @@ fun HealthRecordsScreen(
 @Composable
 fun HealthRecordItemCard(
     record: HealthRecord,
+    onClick: () -> Unit = {},
     onDelete: () -> Unit = {}
 ) {
     var showDeleteDialog by remember { mutableStateOf(false) }
@@ -319,6 +315,7 @@ fun HealthRecordItemCard(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
+            .clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier
@@ -353,7 +350,14 @@ fun HealthRecordItemCard(
                 Spacer(modifier = Modifier.width(14.dp))
 
                 Column {
-                    Text(record.title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF172722))
+                    Text(
+                        text = record.title,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF172722),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     
                     if (record.value.isNotBlank() && record.value != "Document Attached" && record.value != "Recorded") {
                         Text(
@@ -376,26 +380,6 @@ fun HealthRecordItemCard(
                         color = Color(0xFF4E5D55)
                     )
                     
-                    if (record.documentUri != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        val context = LocalContext.current
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color(0xFFE0F2FE))
-                                .clickable {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(record.documentUri))
-                                    try { context.startActivity(intent) } catch (_: Exception) {}
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Description, null, tint = Color(0xFF0284C7), modifier = Modifier.size(14.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Open Attached Copy", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF0284C7))
-                            }
-                        }
-                    }
                 }
             }
 

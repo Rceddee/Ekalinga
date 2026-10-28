@@ -41,7 +41,8 @@ class RecordsController @Inject constructor(
         statusBadge: String = "Normal",
         documentUri: String? = null,
         fileType: String? = null,
-        uploadedBy: String? = null
+        uploadedBy: String? = null,
+        date: Long = System.currentTimeMillis()
     ): Result<HealthRecord> {
         if (title.isBlank()) {
             return Result.failure(IllegalArgumentException("Title is required"))
@@ -63,8 +64,26 @@ class RecordsController @Inject constructor(
             statusBadge = statusBadge,
             documentUri = documentUri,
             fileType = fileType,
-            uploadedBy = uploadedBy
+            uploadedBy = uploadedBy,
+            date = date
         )
+    }
+
+    suspend fun updateRecordMetadata(record: HealthRecord): Result<HealthRecord> {
+        val uid = currentUserId
+            ?: return Result.failure(IllegalStateException("Sign in again before editing this record."))
+        val user = currentUserProfile.value
+            ?: return Result.failure(IllegalStateException("Your account could not be verified."))
+        val ownsRecord = uid == record.userId && user.id == uid
+        val uploadedLinkedRecord = user.role == "FAMILY" &&
+            user.id == uid &&
+            user.linkedSeniorId == record.userId &&
+            record.uploadedBy == uid
+        if (!ownsRecord && !uploadedLinkedRecord) {
+            return Result.failure(IllegalStateException("You do not have permission to edit this record."))
+        }
+
+        return healthRecordRepository.updateRecordMetadata(record.userId, record)
     }
 
     suspend fun uploadDocument(userId: String, fileUri: Uri, fileName: String): Result<String> {

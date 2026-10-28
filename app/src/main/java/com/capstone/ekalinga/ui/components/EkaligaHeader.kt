@@ -37,7 +37,7 @@ import com.capstone.ekalinga.ui.theme.LightPrimary
 @Composable
 fun EkaligaHeader(
     title: String,
-    subtitle: String = "SENIORCARE AI",
+    subtitle: String = "E-KALINGA",
     userInitials: String = "EK",
     unreadNotifications: Int = 0,
     onProfileClick: () -> Unit,

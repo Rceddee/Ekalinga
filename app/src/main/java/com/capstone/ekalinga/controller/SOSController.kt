@@ -9,12 +9,16 @@ import com.capstone.ekalinga.data.model.EmergencyContact
 import com.capstone.ekalinga.data.model.User
 import com.capstone.ekalinga.data.repository.AuthRepository
 import com.capstone.ekalinga.data.repository.EmergencyRepository
+import com.capstone.ekalinga.data.model.SOSIncident
+import com.capstone.ekalinga.data.remote.SOSPushClient
+import com.capstone.ekalinga.data.repository.SOSIncidentRepository
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.util.Locale
 import javax.inject.Inject
@@ -27,6 +31,8 @@ class SOSController @Inject constructor(
     private val authRepository: AuthRepository,
     private val fusedLocationClient: FusedLocationProviderClient,
     @param:ApplicationContext private val context: Context,
+    private val sosIncidentRepository: SOSIncidentRepository,
+    private val sosPushClient: SOSPushClient
 ) {
     val currentUserId: String?
         get() = authRepository.currentUserId
@@ -59,6 +65,61 @@ class SOSController @Inject constructor(
 
     suspend fun deleteContact(userId: String, contactId: String): Result<Unit> {
         return emergencyRepository.deleteContact(userId, contactId)
+    }
+
+    suspend fun createIncident(
+        seniorUserId: String,
+        seniorName: String,
+        latitude: Double?,
+        longitude: Double?,
+        locationLabel: String
+    ): Result<SOSIncident> = sosIncidentRepository.createIncident(
+        seniorUserId,
+        seniorName,
+        latitude,
+        longitude,
+        locationLabel
+    )
+
+    fun observeActiveIncident(seniorUserId: String): Flow<SOSIncident?> =
+        sosIncidentRepository.observeActiveIncident(seniorUserId)
+
+    suspend fun acknowledgeIncident(
+        seniorUserId: String,
+        incidentId: String,
+        familyUserId: String,
+        familyName: String
+    ): Result<Unit> = sosIncidentRepository.acknowledgeIncident(
+        seniorUserId,
+        incidentId,
+        familyUserId,
+        familyName
+    )
+
+    suspend fun resolveIncident(seniorUserId: String, incidentId: String): Result<Unit> =
+        sosIncidentRepository.resolveIncident(seniorUserId, incidentId)
+
+    suspend fun cancelIncident(seniorUserId: String, incidentId: String): Result<Unit> =
+        sosIncidentRepository.cancelIncident(seniorUserId, incidentId)
+
+    suspend fun registerDeviceToken(userId: String, token: String): Result<Unit> =
+        sosIncidentRepository.registerDeviceToken(userId, token)
+
+    suspend fun dispatchFamilyAlert(incidentId: String): Result<Int> = try {
+        Result.success(sosPushClient.dispatchFamilyAlert(incidentId))
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        Result.failure(error)
+    }
+
+    suspend fun dispatchFamilyAcknowledgement(
+        seniorUserId: String,
+        incidentId: String
+    ): Result<Int> = try {
+        Result.success(sosPushClient.dispatchFamilyAcknowledgement(seniorUserId, incidentId))
+    } catch (error: Exception) {
+        if (error is CancellationException) throw error
+        Result.failure(error)
     }
 
     /**
@@ -140,7 +201,8 @@ class SOSController @Inject constructor(
         }
     }
 
-    fun buildSOSMessage(userName: String, lat: Double, lng: Double, contactCount: Int, address: String): String {
-        return "EMERGENCY ALERT: $userName needs immediate assistance at $address (https://maps.google.com/?q=$lat,$lng). Alert broadcasted to $contactCount emergency contacts."
+    fun buildSOSMessage(userName: String): String {
+        val displayName = userName.trim().take(24).ifBlank { "Someone" }
+        return "SOS: $displayName needs urgent help. Please call now."
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
 import com.capstone.ekalinga.ui.navigation.NavGraph
+import com.capstone.ekalinga.ui.navigation.Screen
 import com.capstone.ekalinga.ui.theme.AIHealthTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -53,7 +54,12 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NavGraph()
+                    val startDestination = when (intent.getStringExtra("OPEN_SCREEN")) {
+                        "family_dashboard" -> Screen.FamilyDashboard.route
+                        "sos" -> Screen.SOS.route
+                        else -> Screen.Splash.route
+                    }
+                    NavGraph(startDestination = startDestination)
                 }
             }
         }

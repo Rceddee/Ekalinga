@@ -13,10 +13,12 @@ const {
   doc,
   getDoc,
   getDocs,
+  query,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } = require("firebase/firestore");
 
@@ -320,18 +322,118 @@ test("users can manage only their own emergency contacts and chat history", asyn
   await assertSucceeds(deleteDoc(message));
 });
 
+test("senior can create SOS incidents, linked SOS-enabled family can acknowledge, and others cannot", async () => {
+  await createInvite();
+  await redeemInvite();
+  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
+  const incident = doc(seniorDb, "users", SENIOR_ID, "sosIncidents", "incident-1");
+  const incidentData = {
+    id: "incident-1",
+    seniorUserId: SENIOR_ID,
+    seniorName: "Test Senior",
+    status: "ACTIVE",
+    latitude: 14.6,
+    longitude: 120.98,
+    locationLabel: "Manila",
+    createdAt: Date.now(),
+    acknowledgedByUid: "",
+    acknowledgedByName: "",
+    acknowledgedAt: 0,
+    resolvedAt: 0,
+  };
+  await assertSucceeds(setDoc(incident, incidentData));
+  await assertSucceeds(updateDoc(incident, {
+    latitude: 14.61,
+    longitude: 120.99,
+    locationLabel: "Updated location",
+  }));
+
+  const familyDb = testEnvironment.authenticatedContext(FAMILY_ID).firestore();
+  const visibleIncidents = await assertSucceeds(
+    getDocs(query(
+      collection(familyDb, "users", SENIOR_ID, "sosIncidents"),
+      where("status", "==", "ACTIVE"),
+    )),
+  );
+  assert.equal(visibleIncidents.size, 1);
+  await assertSucceeds(updateDoc(doc(familyDb, "users", SENIOR_ID, "sosIncidents", "incident-1"), {
+    acknowledgedByUid: FAMILY_ID,
+    acknowledgedByName: "Test Caregiver",
+    acknowledgedAt: Date.now(),
+  }));
+  await assertFails(updateDoc(doc(familyDb, "users", SENIOR_ID, "sosIncidents", "incident-1"), {
+    status: "RESOLVED",
+    resolvedAt: Date.now(),
+  }));
+
+  const otherUserDb = testEnvironment.authenticatedContext("other-user").firestore();
+  await assertFails(getDoc(doc(otherUserDb, "users", SENIOR_ID, "sosIncidents", "incident-1")));
+  await assertFails(setDoc(
+    doc(otherUserDb, "users", SENIOR_ID, "sosIncidents", "forged"),
+    { ...incidentData, id: "forged" },
+  ));
+});
+
+test("family SOS access can be disabled and notification tokens stay private to their owner", async () => {
+  await createInvite({ canAccessSOS: false });
+  await redeemInvite();
+  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
+  const incident = doc(seniorDb, "users", SENIOR_ID, "sosIncidents", "private-incident");
+  await assertSucceeds(setDoc(incident, {
+    id: "private-incident",
+    seniorUserId: SENIOR_ID,
+    seniorName: "Test Senior",
+    status: "ACTIVE",
+    latitude: null,
+    longitude: null,
+    locationLabel: "Location unavailable",
+    createdAt: Date.now(),
+    acknowledgedByUid: "",
+    acknowledgedByName: "",
+    acknowledgedAt: 0,
+    resolvedAt: 0,
+  }));
+
+  const familyDb = testEnvironment.authenticatedContext(FAMILY_ID).firestore();
+  await assertFails(getDoc(doc(familyDb, "users", SENIOR_ID, "sosIncidents", "private-incident")));
+
+  const ownedToken = doc(familyDb, "users", FAMILY_ID, "fcmTokens", "device-1");
+  await assertSucceeds(setDoc(ownedToken, { token: "fcm-test-token", updatedAt: serverTimestamp() }));
+  await assertFails(getDoc(doc(seniorDb, "users", FAMILY_ID, "fcmTokens", "device-1")));
+  await assertFails(setDoc(
+    doc(seniorDb, "users", FAMILY_ID, "fcmTokens", "forged"),
+    { token: "forged-token", updatedAt: serverTimestamp() },
+  ));
+});
+
 test("caregivers can read and upload only the senior data allowed by sharing permissions", async () => {
   await createInvite();
   await redeemInvite();
+  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
+  await assertSucceeds(setDoc(doc(seniorDb, "users", SENIOR_ID, "healthRecords", "senior-record"), {
+    id: "senior-record",
+    userId: SENIOR_ID,
+    uploadedBy: SENIOR_ID,
+    title: "Senior upload",
+  }));
   const familyDb = testEnvironment.authenticatedContext(FAMILY_ID).firestore();
 
   await assertSucceeds(getDocs(collection(familyDb, "users", SENIOR_ID, "healthRecords")));
+  await assertFails(getDoc(doc(familyDb, "users", "another-senior", "healthRecords", "private-record")));
+  await assertFails(updateDoc(
+    doc(familyDb, "users", SENIOR_ID, "healthRecords", "senior-record"),
+    { title: "Unauthorized edit" },
+  ));
   await assertSucceeds(setDoc(doc(familyDb, "users", SENIOR_ID, "healthRecords", "record-1"), {
     id: "record-1",
     userId: SENIOR_ID,
     uploadedBy: FAMILY_ID,
     title: "Caregiver upload",
   }));
+  await assertSucceeds(updateDoc(
+    doc(familyDb, "users", SENIOR_ID, "healthRecords", "record-1"),
+    { title: "Caregiver metadata edit" },
+  ));
   await assertSucceeds(setDoc(doc(familyDb, "users", SENIOR_ID, "appointments", "appointment-1"), {
     id: "appointment-1",
     userId: SENIOR_ID,
@@ -350,7 +452,6 @@ test("caregivers can read and upload only the senior data allowed by sharing per
   }));
   await assertFails(deleteDoc(doc(familyDb, "users", SENIOR_ID, "healthRecords", "record-1")));
 
-  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
   await assertSucceeds(updateDoc(
     doc(seniorDb, "users", SENIOR_ID, "familyMembers", FAMILY_ID),
     { canAccessMessages: false },

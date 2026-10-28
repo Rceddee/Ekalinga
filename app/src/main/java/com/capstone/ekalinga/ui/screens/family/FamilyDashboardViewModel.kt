@@ -2,13 +2,19 @@ package com.capstone.ekalinga.ui.screens.family
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import android.content.Context
 import com.capstone.ekalinga.controller.FamilyController
 import com.capstone.ekalinga.controller.NotificationController
+import com.capstone.ekalinga.controller.SOSController
 import com.capstone.ekalinga.data.model.Appointment
 import com.capstone.ekalinga.data.model.HealthRecord
 import com.capstone.ekalinga.data.model.Medication
+import com.capstone.ekalinga.data.model.SOSIncident
 import com.capstone.ekalinga.data.model.User
 import com.capstone.ekalinga.data.repository.MedicationDoseRepository
+import com.capstone.ekalinga.notifications.SOSMessagingService
+import com.google.firebase.messaging.FirebaseMessaging
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,13 +25,16 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 @HiltViewModel
 class FamilyDashboardViewModel @Inject constructor(
     private val familyController: FamilyController,
     private val notificationController: NotificationController,
-    private val medicationDoseRepository: MedicationDoseRepository
+    private val medicationDoseRepository: MedicationDoseRepository,
+    private val sosController: SOSController,
+    @ApplicationContext private val context: Context
 ) : ViewModel() {
 
     val currentUser: StateFlow<User?> = familyController.currentUserProfile
@@ -53,6 +62,12 @@ class FamilyDashboardViewModel @Inject constructor(
 
     private val _canAccessAppointments = MutableStateFlow(false)
     val canAccessAppointments: StateFlow<Boolean> = _canAccessAppointments.asStateFlow()
+
+    private val _canAccessSOS = MutableStateFlow(false)
+    val canAccessSOS: StateFlow<Boolean> = _canAccessSOS.asStateFlow()
+
+    private val _activeSOS = MutableStateFlow<SOSIncident?>(null)
+    val activeSOS: StateFlow<SOSIncident?> = _activeSOS.asStateFlow()
 
     private val _linkInputId = MutableStateFlow("")
     val linkInputId: StateFlow<String> = _linkInputId.asStateFlow()
@@ -89,6 +104,7 @@ class FamilyDashboardViewModel @Inject constructor(
                     val linkedId = user?.linkedSeniorId?.takeIf { it.isNotEmpty() }
                         ?: familyController.getLinkedSeniorId(uid)
                     if (linkedId != null) {
+                        registerFamilyPushToken(uid)
                         loadSeniorData(linkedId)
                     } else {
                         dataSyncJob?.cancel()
@@ -178,10 +194,34 @@ class FamilyDashboardViewModel @Inject constructor(
                                 _canAccessPrescriptions.value = latestAccess.canAccessPrescriptions
                                 _canAccessHealthRecords.value = latestAccess.canAccessMessages
                                 _canAccessAppointments.value = latestAccess.canAccessAppointments
+                                _canAccessSOS.value = latestAccess.canAccessSOS
                                 _error.value = null
                                 familyController.syncSeniorData(seniorId)
 
                                 coroutineScope {
+                                    if (latestAccess.canAccessSOS) {
+                                        launch {
+                                            sosController.observeActiveIncident(seniorId)
+                                                .catch { failure ->
+                                                    if (failure is CancellationException) throw failure
+                                                    _error.value = failure.message
+                                                        ?: "Live SOS updates are temporarily unavailable."
+                                                }
+                                                .collectLatest { incident ->
+                                                    val previousIncidentId = _activeSOS.value?.id
+                                                    _activeSOS.value = incident
+                                                    if (previousIncidentId != null &&
+                                                        (incident == null || incident.acknowledgedByUid.isNotBlank())) {
+                                                        SOSMessagingService.clearAlarm(
+                                                            context,
+                                                            previousIncidentId
+                                                        )
+                                                    }
+                                                }
+                                        }
+                                    } else {
+                                        _activeSOS.value = null
+                                    }
                                     if (latestAccess.canAccessMessages) {
                                         launch {
                                             familyController.observeSeniorRecordUpdates(seniorId)
@@ -282,7 +322,55 @@ class FamilyDashboardViewModel @Inject constructor(
         _canAccessPrescriptions.value = false
         _canAccessHealthRecords.value = false
         _canAccessAppointments.value = false
+        _canAccessSOS.value = false
+        _activeSOS.value = null
         _isLoading.value = false
+    }
+
+    private fun registerFamilyPushToken(userId: String) {
+        viewModelScope.launch {
+            try {
+                val token = FirebaseMessaging.getInstance().token.await()
+                sosController.registerDeviceToken(userId, token).onFailure { failure ->
+                    android.util.Log.e("FamilyDashboardVM", "Could not register SOS push token", failure)
+                }
+            } catch (failure: Exception) {
+                if (failure is CancellationException) throw failure
+                android.util.Log.e("FamilyDashboardVM", "Could not retrieve SOS push token", failure)
+            }
+        }
+    }
+
+    fun acknowledgeActiveSOS() {
+        val incident = _activeSOS.value ?: return
+        val family = currentUser.value
+        val familyUid = family?.id?.takeIf(String::isNotBlank)
+            ?: familyController.currentUserId
+            ?: return
+        if (!_canAccessSOS.value) {
+            _error.value = "This Family account does not have permission to view this SOS."
+            return
+        }
+        viewModelScope.launch {
+            sosController.acknowledgeIncident(
+                seniorUserId = incident.seniorUserId,
+                incidentId = incident.id,
+                familyUserId = familyUid,
+                familyName = family?.name?.ifBlank { "Family member" } ?: "Family member"
+            ).onSuccess {
+                SOSMessagingService.clearAlarm(context, incident.id)
+                sosController.dispatchFamilyAcknowledgement(incident.seniorUserId, incident.id)
+                    .onFailure { failure ->
+                        android.util.Log.e(
+                            "FamilyDashboardVM",
+                            "Could not notify other devices that SOS was acknowledged",
+                            failure
+                        )
+                    }
+            }.onFailure { failure ->
+                _error.value = failure.message ?: "Could not acknowledge the SOS. Try again."
+            }
+        }
     }
 
     fun takenDoseCount(medication: Medication, takenDoseIds: Set<String>): Int =

@@ -25,6 +25,7 @@ import com.capstone.ekalinga.ui.screens.prescriptions.PrescriptionsScreen
 import com.capstone.ekalinga.ui.screens.profile.ProfileScreen
 import com.capstone.ekalinga.ui.screens.records.AddRecordScreen
 import com.capstone.ekalinga.ui.screens.records.HealthRecordsScreen
+import com.capstone.ekalinga.ui.screens.records.RecordDetailsScreen
 import com.capstone.ekalinga.ui.screens.sos.SOSScreen
 import com.capstone.ekalinga.ui.screens.splash.SplashScreen
 import com.capstone.ekalinga.ui.screens.notifications.NotificationScreen
@@ -37,6 +38,7 @@ sealed class Screen(val route: String) {
     object Assistant : Screen("assistant")
     object Records : Screen("records")
     object AddRecord : Screen("add_record")
+    object RecordDetails : Screen("record_details")
     object Medication : Screen("medication")
     object AddMedication : Screen("add_medication")
     object Prescriptions : Screen("prescriptions")
@@ -80,6 +82,26 @@ fun NavGraph(
         }
         composable(Screen.Records.route) {
             HealthRecordsScreen(navController = navController)
+        }
+        composable(
+            route = "${Screen.RecordDetails.route}?recordId={recordId}&targetUserId={targetUserId}",
+            arguments = listOf(
+                navArgument("recordId") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                },
+                navArgument("targetUserId") {
+                    type = NavType.StringType
+                    defaultValue = ""
+                }
+            )
+        ) { backStackEntry ->
+            RecordDetailsScreen(
+                navController = navController,
+                recordId = backStackEntry.arguments?.getString("recordId").orEmpty(),
+                targetUserId = backStackEntry.arguments?.getString("targetUserId")
+                    ?.takeIf(String::isNotBlank)
+            )
         }
         composable(
             route = "${Screen.AddRecord.route}?type={type}&title={title}&targetUserId={targetUserId}",

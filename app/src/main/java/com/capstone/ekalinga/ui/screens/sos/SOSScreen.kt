@@ -1,10 +1,10 @@
 package com.capstone.ekalinga.ui.screens.sos
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.telephony.SmsManager
 import android.util.Log
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -85,6 +85,7 @@ import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavController
 import com.capstone.ekalinga.data.model.EmergencyContact
+import com.capstone.ekalinga.notifications.SOSLocationService
 import com.capstone.ekalinga.ui.components.BottomNavBar
 import com.capstone.ekalinga.ui.components.navigateToTab
 import com.capstone.ekalinga.ui.components.EkaligaHeader
@@ -102,6 +103,7 @@ fun SOSScreen(
     val isSendingSOS by viewModel.isSendingSOS.collectAsState()
     val sosStatus by viewModel.sosStatus.collectAsState()
     val currentAddress by viewModel.currentAddress.collectAsState()
+    val activeIncident by viewModel.activeIncident.collectAsState()
     val userName by viewModel.userName.collectAsState()
     val currentUser by viewModel.currentUser.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
@@ -115,6 +117,22 @@ fun SOSScreen(
     var contactToDelete by remember { mutableStateOf<EmergencyContact?>(null) }
     var showPermissionDeniedDialog by remember { mutableStateOf(false) }
 
+    LaunchedEffect(activeIncident?.id, currentUser?.id) {
+        val incident = activeIncident
+        if (incident == null) {
+            SOSLocationService.stop(context)
+        } else {
+            val userId = currentUser?.id.orEmpty()
+            if (userId.isNotBlank()) {
+                try {
+                    SOSLocationService.start(context, userId, incident.id)
+                } catch (error: Exception) {
+                    Log.e("SOSScreen", "Could not start active SOS location sharing", error)
+                }
+            }
+        }
+    }
+
     // Permission Launcher
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -122,11 +140,14 @@ fun SOSScreen(
         val fineLocationGranted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] ?: false
         val coarseLocationGranted = permissions[Manifest.permission.ACCESS_COARSE_LOCATION] ?: false
         
+        val smsGranted = permissions[Manifest.permission.SEND_SMS] == true
         if (!fineLocationGranted && !coarseLocationGranted) {
             showPermissionDeniedDialog = true
-        } else {
-            viewModel.triggerSOS()
         }
+        if (!smsGranted) {
+            Log.w("SOSScreen", "SMS permission was not granted; SOS will still alert linked family")
+        }
+        viewModel.triggerSOS()
     }
 
     // 3-second hold animation state
@@ -146,28 +167,65 @@ fun SOSScreen(
         label = "PulseScale"
     )
 
-    // Listen for SOS dispatch events to launch SMS/Calls
+    // Dispatch SMS directly from the senior's SIM; family push is sent by the trusted Worker.
     LaunchedEffect(Unit) {
         viewModel.sosEvents.collect { event ->
             when (event) {
-                is SOSEvent.LaunchEmergencyDispatch -> {
-                    try {
-                        val recipientString = event.allPhones.joinToString(";")
-                        val uri = Uri.parse("smsto:$recipientString")
-                        val smsIntent = Intent(Intent.ACTION_SENDTO, uri).apply {
-                            putExtra("sms_body", event.message)
+                is SOSEvent.SendEmergencySms -> {
+                    if (event.allPhones.isEmpty()) {
+                        viewModel.onSmsDispatchCompleted(0, 0)
+                        return@collect
+                    }
+                    val smsPermissionGranted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.SEND_SMS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!smsPermissionGranted) {
+                        try {
+                            val recipientString = event.allPhones.distinct().joinToString(",")
+                            val smsIntent = Intent(
+                                Intent.ACTION_SENDTO,
+                                Uri.parse("smsto:$recipientString")
+                            ).apply {
+                                putExtra("sms_body", event.message)
+                                putExtra(Intent.EXTRA_TEXT, event.message)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(smsIntent)
+                            viewModel.onSmsDispatchCompleted(0, 0, usedFallbackApp = true)
+                        } catch (error: Exception) {
+                            Log.e("SOSScreen", "Could not open SMS app for SOS fallback", error)
+                            viewModel.onSmsDispatchCompleted(0, event.allPhones.size, usedFallbackApp = false)
                         }
-                        context.startActivity(smsIntent)
-                        viewModel.onSmsComposerOpened()
-                    } catch (error: ActivityNotFoundException) {
-                        Log.e("SOSScreen", "No SMS app is available", error)
-                        viewModel.onSmsComposerUnavailable()
+                        return@collect
+                    }
+                    try {
+                        @Suppress("DEPRECATION")
+                        val smsManager = SmsManager.getDefault()
+                        var submitted = 0
+                        var failed = 0
+                        event.allPhones.distinct().forEach { phone ->
+                            try {
+                                smsManager.sendTextMessage(
+                                    phone,
+                                    null,
+                                    event.message,
+                                    null,
+                                    null
+                                )
+                                submitted += 1
+                            } catch (error: Exception) {
+                                Log.e("SOSScreen", "Failed to submit SOS SMS to a saved contact", error)
+                                failed += 1
+                            }
+                        }
+                        viewModel.onSmsDispatchCompleted(submitted, failed)
                     } catch (error: SecurityException) {
-                        Log.e("SOSScreen", "Unable to open SMS app", error)
-                        viewModel.onSmsComposerUnavailable()
+                        Log.e("SOSScreen", "SMS permission is unavailable for SOS", error)
+                        viewModel.onSmsDispatchCompleted(0, event.allPhones.size)
                     } catch (error: Exception) {
-                        Log.e("SOSScreen", "Failed to prepare emergency SMS", error)
-                        viewModel.onSmsComposerUnavailable()
+                        Log.e("SOSScreen", "Failed to submit SOS SMS", error)
+                        viewModel.onSmsDispatchCompleted(0, event.allPhones.size)
                     }
                 }
             }
@@ -282,16 +340,23 @@ fun SOSScreen(
                                                 val coarseLocation = ContextCompat.checkSelfPermission(
                                                     context, Manifest.permission.ACCESS_COARSE_LOCATION
                                                 ) == PackageManager.PERMISSION_GRANTED
-                                                
-                                                if (fineLocation || coarseLocation) {
+                                                val hasLocation = fineLocation || coarseLocation
+
+                                                if (hasLocation) {
                                                     viewModel.triggerSOS()
                                                 } else {
-                                                    permissionLauncher.launch(
-                                                        arrayOf(
-                                                            Manifest.permission.ACCESS_FINE_LOCATION,
-                                                            Manifest.permission.ACCESS_COARSE_LOCATION
-                                                        )
-                                                    )
+                                                    val permissionsToRequest = buildList {
+                                                        add(Manifest.permission.ACCESS_FINE_LOCATION)
+                                                        add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                                        if (ContextCompat.checkSelfPermission(
+                                                                context,
+                                                                Manifest.permission.SEND_SMS
+                                                            ) != PackageManager.PERMISSION_GRANTED
+                                                        ) {
+                                                            add(Manifest.permission.SEND_SMS)
+                                                        }
+                                                    }
+                                                    permissionLauncher.launch(permissionsToRequest.toTypedArray())
                                                 }
                                             }
                                             tryAwaitRelease()
@@ -352,6 +417,17 @@ fun SOSScreen(
                             )
                         }
                         Spacer(modifier = Modifier.height(12.dp))
+                    }
+
+                    activeIncident?.let { incident ->
+                        Button(
+                            onClick = { viewModel.cancelSOS() },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF991B1B)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        ) {
+                            Text("Cancel SOS", fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     Card(

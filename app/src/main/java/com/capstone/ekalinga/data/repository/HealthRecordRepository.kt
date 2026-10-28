@@ -64,7 +64,8 @@ class HealthRecordRepository @Inject constructor(
         statusBadge: String = "Normal",
         documentUri: String? = null,
         fileType: String? = null,
-        uploadedBy: String? = null
+        uploadedBy: String? = null,
+        date: Long = System.currentTimeMillis()
     ): Result<HealthRecord> {
         if (userId.isBlank()) {
             return Result.failure(IllegalArgumentException("A signed-in user is required to save a health record."))
@@ -80,9 +81,9 @@ class HealthRecordRepository @Inject constructor(
             doctorName = doctorName,
             categoryTag = categoryTag,
             statusBadge = statusBadge,
-            dateFormatted = dateFormat.format(Date()),
+            dateFormatted = dateFormat.format(Date(date)),
             notes = notes,
-            date = System.currentTimeMillis(),
+            date = date,
             documentUri = documentUri,
             fileType = fileType,
             uploadedBy = uploadedBy,
@@ -158,6 +159,51 @@ class HealthRecordRepository @Inject constructor(
         } catch (e: Exception) {
             if (e is CancellationException) throw e
             Log.e("HealthRecordRepo", "Failed to delete record $recordId for user $userId", e)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateRecordMetadata(userId: String, record: HealthRecord): Result<HealthRecord> {
+        if (userId.isBlank() || record.id.isBlank() || record.userId != userId) {
+            return Result.failure(IllegalArgumentException("The health record owner could not be verified."))
+        }
+
+        return try {
+            val localRecord = healthRecordDao.getRecordById(record.id)
+            if (localRecord == null || localRecord.userId != userId) {
+                return Result.failure(IllegalStateException("The health record is no longer available."))
+            }
+
+            firestore.collection("users")
+                .document(userId)
+                .collection("healthRecords")
+                .document(record.id)
+                .update(
+                    mapOf(
+                        "title" to record.title,
+                        "type" to record.type,
+                        "date" to record.date,
+                        "dateFormatted" to record.dateFormatted,
+                        "categoryTag" to record.categoryTag,
+                        "notes" to record.notes
+                    )
+                )
+                .await()
+
+            val updatedRecord = localRecord.copy(
+                title = record.title,
+                type = record.type,
+                date = record.date,
+                dateFormatted = record.dateFormatted,
+                categoryTag = record.categoryTag,
+                notes = record.notes,
+                isSynced = true
+            )
+            healthRecordDao.insertRecord(updatedRecord)
+            Result.success(updatedRecord)
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            Log.e("HealthRecordRepo", "Failed to update metadata for record ${record.id}", e)
             Result.failure(e)
         }
     }

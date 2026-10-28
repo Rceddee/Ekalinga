@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Bloodtype
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
@@ -76,8 +78,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -105,12 +109,22 @@ fun FamilyDashboardScreen(
     val canAccessPrescriptions by viewModel.canAccessPrescriptions.collectAsState()
     val canAccessHealthRecords by viewModel.canAccessHealthRecords.collectAsState()
     val canAccessAppointments by viewModel.canAccessAppointments.collectAsState()
+    val canAccessSOS by viewModel.canAccessSOS.collectAsState()
+    val activeSOS by viewModel.activeSOS.collectAsState()
     val linkInputId by viewModel.linkInputId.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val error by viewModel.error.collectAsState()
     val unreadCount by viewModel.unreadNotificationsCount.collectAsState()
 
     val currentUser by viewModel.currentUser.collectAsState()
+    val context = LocalContext.current
+    var selectedRecordCategory by rememberSaveable(seniorUser?.id) { mutableStateOf("All") }
+    val recordCategories = listOf("All", "Lab Results", "Vitals", "Doctor Visit", "Procedure")
+    val filteredHealthRecords = if (selectedRecordCategory == "All") {
+        records
+    } else {
+        records.filter { it.categoryTag.equals(selectedRecordCategory, ignoreCase = true) }
+    }
     val now = System.currentTimeMillis()
     val todayMedications = medications.filter {
         MedicationDoseRepository.isScheduledToday(it.frequency, now, it.timeZoneId) &&
@@ -322,6 +336,90 @@ fun FamilyDashboardScreen(
                                             fontSize = 13.sp,
                                             fontWeight = FontWeight.Medium,
                                             color = Color.White.copy(alpha = 0.82f)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (canAccessSOS && activeSOS != null) {
+                            val incident = activeSOS!!
+                            Card(
+                                shape = RoundedCornerShape(20.dp),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = MaterialTheme.colorScheme.errorContainer
+                                ),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth().padding(18.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                        Text(
+                                            text = "ACTIVE SOS",
+                                            color = MaterialTheme.colorScheme.error,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            fontSize = 15.sp
+                                        )
+                                    }
+                                    Text(
+                                        text = "${incident.seniorName.ifBlank { seniorName }} needs help.",
+                                        color = MaterialTheme.colorScheme.onErrorContainer,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (incident.locationLabel.isNotBlank()) {
+                                        Text(
+                                            text = incident.locationLabel,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                    if (incident.latitude != null && incident.longitude != null) {
+                                        Text(
+                                            text = "Live location",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        SOSLocationMap(
+                                            latitude = incident.latitude,
+                                            longitude = incident.longitude,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(220.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                        )
+                                        Text(
+                                            text = "Map data © OpenStreetMap contributors",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.labelSmall
+                                        )
+                                    }
+                                    if (incident.acknowledgedByUid.isBlank()) {
+                                        Button(
+                                            onClick = { viewModel.acknowledgeActiveSOS() },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = MaterialTheme.colorScheme.error
+                                            ),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text("I'm responding", fontWeight = FontWeight.Bold)
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Acknowledged by ${incident.acknowledgedByName.ifBlank { "a family member" }}",
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
@@ -571,7 +669,7 @@ fun FamilyDashboardScreen(
                                             "${Screen.AddRecord.route}?targetUserId=${seniorUser?.id.orEmpty()}"
                                         )
                                     },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1D4ED8)),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F7778)),
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier.fillMaxWidth().height(50.dp)
                                 ) {
@@ -580,18 +678,67 @@ fun FamilyDashboardScreen(
                                     Text("Add / Upload Health Record", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp)
                                 }
 
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    recordCategories.forEach { category ->
+                                        val selected = selectedRecordCategory == category
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(20.dp))
+                                                .background(
+                                                    if (selected) Color(0xFF0F7778) else Color(0xFFE8EEEE)
+                                                )
+                                                .clickable { selectedRecordCategory = category }
+                                                .padding(horizontal = 14.dp, vertical = 16.dp)
+                                        ) {
+                                            Text(
+                                                text = category,
+                                                color = if (selected) Color.White else Color(0xFF35463F),
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                fontSize = 13.sp
+                                            )
+                                        }
+                                    }
+                                }
+
                                 Spacer(modifier = Modifier.height(14.dp))
                                 if (records.isEmpty()) {
                                     Text("No health records logged yet.", color = Color(0xFF68766F), fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
+                                } else if (filteredHealthRecords.isEmpty()) {
+                                    Text(
+                                        "No $selectedRecordCategory records.",
+                                        color = Color(0xFF68766F),
+                                        fontSize = 13.sp,
+                                        modifier = Modifier.padding(vertical = 8.dp)
+                                    )
                                 } else {
-                                    records.take(5).forEach { record ->
+                                    filteredHealthRecords.forEach { record ->
                                         Row(
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    navController.navigate(
+                                                        "${Screen.RecordDetails.route}?recordId=${record.id}&targetUserId=${seniorUser?.id.orEmpty()}"
+                                                    )
+                                                }
+                                                .padding(vertical = 8.dp),
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(text = record.title, fontWeight = FontWeight.Bold, fontSize = 14.5.sp, color = Color(0xFF1E293B))
+                                                Text(
+                                                    text = record.title,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = 14.5.sp,
+                                                    color = Color(0xFF1E293B),
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                                 val detail = buildString {
                                                     if (record.value.isNotBlank()) append("${record.value} ${record.unit}")
                                                     if (record.dateFormatted.isNotBlank()) {
@@ -602,6 +749,19 @@ fun FamilyDashboardScreen(
                                                 if (detail.isNotBlank()) {
                                                     Text(text = detail, color = Color.Gray, fontSize = 12.sp)
                                                 }
+                                                Text(
+                                                    text = record.uploadedBy?.takeIf(String::isNotBlank)?.let { uploaderId ->
+                                                        if (currentUser?.id == uploaderId) {
+                                                            "Uploaded by ${currentUser?.name?.ifBlank { uploaderId } ?: uploaderId}"
+                                                        } else {
+                                                            "Uploaded by account $uploaderId"
+                                                        }
+                                                    } ?: record.categoryTag,
+                                                    color = Color(0xFF68766F),
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
                                             }
                                             if (record.documentUri != null) {
                                                 Icon(Icons.Default.Description, contentDescription = "Has Document", tint = Color(0xFF1D4ED8), modifier = Modifier.size(18.dp))

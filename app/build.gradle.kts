@@ -46,8 +46,8 @@ android {
         applicationId = "com.capstone.ekalinga"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 6
+        versionName = "1.4.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -137,6 +137,7 @@ dependencies {
 
     // Location & SOS
     implementation(libs.play.services.location)
+    implementation(libs.osmdroid.android)
 
     // Google ML Kit OCR
     implementation(libs.play.services.mlkit.text.recognition)

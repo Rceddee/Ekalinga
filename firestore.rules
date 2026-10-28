@@ -299,6 +299,80 @@ service cloud.firestore {
       allow delete: if signedIn() && request.auth.uid == userId;
     }
 
+    match /users/{userId}/fcmTokens/{tokenId} {
+      allow read: if signedIn() && request.auth.uid == userId;
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['token', 'updatedAt'])
+        && request.resource.data.token is string
+        && request.resource.data.token.size() > 0;
+      allow delete: if signedIn() && request.auth.uid == userId;
+    }
+
+    match /users/{seniorUid}/sosIncidents/{incidentId} {
+      allow read: if signedIn()
+        && (request.auth.uid == seniorUid
+          || (resource.data.status == 'ACTIVE'
+            && canReadSharedData(seniorUid, 'canAccessSOS')));
+      allow create: if signedIn()
+        && request.auth.uid == seniorUid
+        && request.resource.data.keys().hasOnly([
+          'id',
+          'seniorUserId',
+          'seniorName',
+          'status',
+          'latitude',
+          'longitude',
+          'locationLabel',
+          'createdAt',
+          'acknowledgedByUid',
+          'acknowledgedByName',
+          'acknowledgedAt',
+          'resolvedAt'
+        ])
+        && request.resource.data.id == incidentId
+        && request.resource.data.seniorUserId == seniorUid
+        && request.resource.data.status == 'ACTIVE'
+        && request.resource.data.seniorName is string
+        && request.resource.data.locationLabel is string
+        && request.resource.data.createdAt is int
+        && request.resource.data.acknowledgedByUid == ''
+        && request.resource.data.acknowledgedByName == ''
+        && request.resource.data.acknowledgedAt == 0
+        && request.resource.data.resolvedAt == 0;
+      allow update: if signedIn()
+        && request.resource.data.id == resource.data.id
+        && request.resource.data.seniorUserId == seniorUid
+        && (
+          (request.auth.uid == seniorUid
+            && resource.data.status == 'ACTIVE'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'latitude',
+              'longitude',
+              'locationLabel',
+              'status',
+              'resolvedAt'
+            ])
+            && (request.resource.data.status == 'ACTIVE'
+              || request.resource.data.status == 'RESOLVED'
+              || request.resource.data.status == 'CANCELLED'))
+          || (resource.data.status == 'ACTIVE'
+            && canReadSharedData(seniorUid, 'canAccessSOS')
+            && resource.data.acknowledgedByUid == ''
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'acknowledgedByUid',
+              'acknowledgedByName',
+              'acknowledgedAt'
+            ])
+            && request.resource.data.acknowledgedByUid == request.auth.uid
+            && request.resource.data.acknowledgedByName
+              == get(familyMemberPath(seniorUid, request.auth.uid)).data.name
+            && request.resource.data.acknowledgedByName is string
+            && request.resource.data.acknowledgedAt is int)
+        );
+      allow delete: if signedIn() && request.auth.uid == seniorUid;
+    }
+
     match /users/{userId}/chatHistory/{messageId} {
       allow read: if signedIn() && request.auth.uid == userId;
       allow create, update: if signedIn()

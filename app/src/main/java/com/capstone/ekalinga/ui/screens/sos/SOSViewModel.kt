@@ -5,14 +5,17 @@ import androidx.lifecycle.viewModelScope
 import com.capstone.ekalinga.controller.NotificationController
 import com.capstone.ekalinga.controller.SOSController
 import com.capstone.ekalinga.data.model.EmergencyContact
+import com.capstone.ekalinga.data.model.SOSIncident
 import com.capstone.ekalinga.data.model.User
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 
 @HiltViewModel
@@ -43,6 +46,9 @@ class SOSViewModel @Inject constructor(
 
     private val _sosStatus = MutableStateFlow<String?>(null)
     val sosStatus: StateFlow<String?> = _sosStatus.asStateFlow()
+
+    private val _activeIncident = MutableStateFlow<SOSIncident?>(null)
+    val activeIncident: StateFlow<SOSIncident?> = _activeIncident.asStateFlow()
 
     private val _sosEvents = kotlinx.coroutines.flow.MutableSharedFlow<SOSEvent>()
     val sosEvents: kotlinx.coroutines.flow.SharedFlow<SOSEvent> = _sosEvents.asSharedFlow()
@@ -78,6 +84,22 @@ class SOSViewModel @Inject constructor(
 
                 val uid = user?.id ?: sosController.currentUserId ?: return@collectLatest
                 loadContactsFor(uid)
+                launch {
+                    runCatching {
+                        val token = FirebaseMessaging.getInstance().token.await()
+                        sosController.registerDeviceToken(uid, token).onFailure { error ->
+                            android.util.Log.e("SOSViewModel", "Could not register family alert token", error)
+                        }
+                    }.onFailure { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        android.util.Log.e("SOSViewModel", "Could not retrieve family alert token", error)
+                    }
+                }
+                launch {
+                    sosController.observeActiveIncident(uid).collectLatest { incident ->
+                        _activeIncident.value = incident
+                    }
+                }
                 
                 // Observe unread notifications
                 launch {
@@ -170,8 +192,13 @@ class SOSViewModel @Inject constructor(
 
     fun triggerSOS() {
         val contactList = _contacts.value
-        if (contactList.isEmpty()) {
-            _sosStatus.value = "Please add at least one emergency contact first!"
+        val userId = sosController.currentUserId ?: currentUser.value?.id
+        if (userId.isNullOrBlank()) {
+            _sosStatus.value = "Sign in again before activating SOS."
+            return
+        }
+        if (_activeIncident.value != null) {
+            _sosStatus.value = "SOS is already active. Cancel or resolve the current incident first."
             return
         }
 
@@ -194,38 +221,79 @@ class SOSViewModel @Inject constructor(
                 _currentAddress.value
             }
 
-            val mapsLink = if (lat != null && lng != null) "https://maps.google.com/?q=$lat,$lng" else "Location GPS pending"
-            val messageText = "EMERGENCY ALERT: ${_userName.value} needs urgent assistance at $address ($mapsLink)."
+            val messageText = sosController.buildSOSMessage(_userName.value)
+            val incidentResult = sosController.createIncident(
+                seniorUserId = userId,
+                seniorName = _userName.value,
+                latitude = lat,
+                longitude = lng,
+                locationLabel = address
+            )
+            val incident = incidentResult.getOrElse { error ->
+                _isSendingSOS.value = false
+                _sosStatus.value = "Could not sync the SOS with family: ${error.message ?: "check your connection"}. Sending SMS if possible."
+                _sosEvents.emit(
+                    SOSEvent.SendEmergencySms(
+                        allPhones = contactList.map { it.phoneNumber },
+                        message = messageText
+                    )
+                )
+                return@launch
+            }
+            _activeIncident.value = incident
+            _sosStatus.value = "SOS active. Sending alerts to your family and emergency contacts."
 
-            _sosStatus.value = messageText
+            launch {
+                val pushResult = sosController.dispatchFamilyAlert(incident.id)
+                pushResult.onSuccess { sent ->
+                    if (sent == 0) {
+                        _sosStatus.value = "SOS is active, but no linked family app received an alert."
+                    }
+                }.onFailure { error ->
+                    _sosStatus.value = "SOS is active, but family push alerts failed: ${error.message ?: "try again"}"
+                }
+            }
 
-            val primaryContact = contactList.firstOrNull { it.isPrimary } ?: contactList.firstOrNull()
-            val allPhones = contactList.map { it.phoneNumber }
-
+            _isSendingSOS.value = false
             _sosEvents.emit(
-                SOSEvent.LaunchEmergencyDispatch(
-                    primaryPhone = primaryContact?.phoneNumber,
-                    allPhones = allPhones,
+                SOSEvent.SendEmergencySms(
+                    allPhones = contactList.map { it.phoneNumber },
                     message = messageText
                 )
             )
         }
     }
 
-    fun onSmsComposerOpened() {
-        _isSendingSOS.value = false
-        _sosStatus.value = "Emergency message ready in SMS. Review it and tap Send; delivery is not confirmed by the app."
+    fun onSmsDispatchCompleted(sentCount: Int, failedCount: Int, usedFallbackApp: Boolean = false) {
+        val status = when {
+            usedFallbackApp ->
+                "SOS active. Emergency alert opened in your messaging app. Linked family alerted via push."
+            sentCount > 0 && failedCount == 0 ->
+                "SOS active. SMS submitted to $sentCount emergency contact(s). Linked family alerted via push."
+            sentCount > 0 ->
+                "SOS active. SMS submitted to $sentCount contact(s); $failedCount failed. Linked family alerted."
+            else ->
+                "SOS active. Linked family alerted via push notification."
+        }
+        _sosStatus.value = status
     }
 
-    fun onSmsComposerUnavailable() {
-        _isSendingSOS.value = false
-        _sosStatus.value = "Couldn't open an SMS app. Call local emergency services and contact your family directly."
+    fun cancelSOS() {
+        val incident = _activeIncident.value ?: return
+        val userId = sosController.currentUserId ?: currentUser.value?.id ?: return
+        viewModelScope.launch {
+            sosController.cancelIncident(userId, incident.id).onSuccess {
+                _activeIncident.value = null
+                _sosStatus.value = "SOS cancelled."
+            }.onFailure { error ->
+                _sosStatus.value = error.message ?: "Could not cancel the SOS. Try again."
+            }
+        }
     }
 }
 
 sealed class SOSEvent {
-    data class LaunchEmergencyDispatch(
-        val primaryPhone: String?,
+    data class SendEmergencySms(
         val allPhones: List<String>,
         val message: String
     ) : SOSEvent()
