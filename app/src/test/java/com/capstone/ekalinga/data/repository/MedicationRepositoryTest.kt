@@ -2,6 +2,7 @@ package com.capstone.ekalinga.data.repository
 
 import com.capstone.ekalinga.data.local.dao.MedicationDao
 import com.capstone.ekalinga.data.model.Medication
+import com.capstone.ekalinga.data.remote.SOSPushClient
 import com.capstone.ekalinga.notifications.ReminderScheduler
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.firestore.CollectionReference
@@ -25,7 +26,8 @@ class MedicationRepositoryTest {
     private val medicationDao = mockk<MedicationDao>()
     private val firestore = mockk<FirebaseFirestore>()
     private val reminderScheduler = mockk<ReminderScheduler>(relaxed = true)
-    private val repository = MedicationRepository(medicationDao, firestore, reminderScheduler)
+    private val sosPushClient = mockk<SOSPushClient>(relaxed = true)
+    private val repository = MedicationRepository(medicationDao, firestore, reminderScheduler, sosPushClient)
 
     @Test
     fun `updateMedication cancels removed reminder and syncs edited medication`() = runTest {
@@ -78,6 +80,20 @@ class MedicationRepositoryTest {
         assertFalse(result.isSuccess)
         coVerify { medicationDao.updateMedication(match { !it.isSynced && it.name == "Updated offline" }) }
         coVerify(exactly = 0) { medicationDao.updateMedication(match { it.isSynced }) }
+    }
+
+    @Test
+    fun `updateMedication resets out-of-stock alert after refill`() = runTest {
+        val existing = Medication(id = "med-3", userId = "user-1", quantityRemaining = 0)
+        val refilled = existing.copy(quantityRemaining = 20)
+        configureFirestoreWrite(Tasks.forResult<Void>(null))
+        coEvery { medicationDao.getMedicationById(existing.id) } returns existing
+        coEvery { medicationDao.updateMedication(any()) } just runs
+
+        val result = repository.updateMedication(refilled)
+
+        assertTrue(result.isSuccess)
+        coVerify { sosPushClient.resetMedicationOutOfStockAlert(existing.id) }
     }
 
     @Test
@@ -138,6 +154,42 @@ class MedicationRepositoryTest {
         assertTrue(result.isFailure)
         assertEquals("database unavailable", result.exceptionOrNull()?.message)
         verify(exactly = 0) { reminderScheduler.scheduleMedicationReminder(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `toggleMedicationTaken notifies linked family when stock reaches zero`() = runTest {
+        val medication = Medication(
+            id = "med-1",
+            userId = "user-1",
+            name = "Medication",
+            quantityRemaining = 1
+        )
+        configureFirestoreWrite(Tasks.forResult<Void>(null))
+        coEvery { medicationDao.getMedicationById(medication.id) } returns medication
+        coEvery { medicationDao.insertMedication(any()) } just runs
+        coEvery { sosPushClient.dispatchMedicationOutOfStockAlert(medication.id) } returns 1
+
+        val result = repository.toggleMedicationTaken(medication.id, isTaken = true)
+
+        assertTrue(result.isSuccess)
+        coVerify { sosPushClient.dispatchMedicationOutOfStockAlert(medication.id) }
+    }
+
+    @Test
+    fun `toggleMedicationTaken does not repeat stock alert when already empty`() = runTest {
+        val medication = Medication(
+            id = "med-1",
+            userId = "user-1",
+            quantityRemaining = 0
+        )
+        configureFirestoreWrite(Tasks.forResult<Void>(null))
+        coEvery { medicationDao.getMedicationById(medication.id) } returns medication
+        coEvery { medicationDao.insertMedication(any()) } just runs
+
+        val result = repository.toggleMedicationTaken(medication.id, isTaken = true)
+
+        assertTrue(result.isSuccess)
+        coVerify(exactly = 0) { sosPushClient.dispatchMedicationOutOfStockAlert(any()) }
     }
 
     private fun configureFirestoreWrite(task: com.google.android.gms.tasks.Task<Void>): DocumentReference {

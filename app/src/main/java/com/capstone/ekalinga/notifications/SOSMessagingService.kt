@@ -31,6 +31,10 @@ class SOSMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        if (message.data["type"] == "MEDICATION_OUT_OF_STOCK") {
+            showMedicationOutOfStockAlert(message.data)
+            return
+        }
         val incidentId = message.data["incidentId"].orEmpty()
         if (message.data["type"] == "SOS_ACK") {
             clearAlarm(this, incidentId)
@@ -86,6 +90,56 @@ class SOSMessagingService : FirebaseMessagingService() {
                 .notify(notificationId(incidentId), notification)
         } catch (error: SecurityException) {
             Log.e(TAG, "Notification permission is unavailable for SOS alert", error)
+        }
+    }
+
+    private fun showMedicationOutOfStockAlert(data: Map<String, String>) {
+        val seniorUserId = data["seniorUserId"].orEmpty()
+        if (seniorUserId.isBlank() || FirebaseAuth.getInstance().currentUser?.uid == seniorUserId) {
+            Log.w(TAG, "Ignoring medication stock alert without a linked family recipient")
+            return
+        }
+        val medicationName = data["medicationName"].orEmpty().ifBlank { "A medication" }
+        val seniorName = data["seniorName"].orEmpty().ifBlank { "Your family member" }
+        val message = "$medicationName is out of stock for $seniorName. Please help arrange a refill."
+        val channelId = "family_medication_stock_v1"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+                NotificationChannel(
+                    channelId,
+                    "Family medication alerts",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Alerts family when a shared medication is out of stock"
+                    enableVibration(true)
+                }
+            )
+        }
+        val openDashboard = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra("OPEN_SCREEN", "family_dashboard")
+        }
+        val notification = NotificationCompat.Builder(this, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_alert)
+            .setContentTitle("Medication out of stock")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this,
+                    data["medicationId"].orEmpty().hashCode(),
+                    openDashboard,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .build()
+        try {
+            NotificationManagerCompat.from(this)
+                .notify(data["medicationId"].orEmpty().hashCode(), notification)
+        } catch (error: SecurityException) {
+            Log.e(TAG, "Notification permission is unavailable for medication stock alert", error)
         }
     }
 

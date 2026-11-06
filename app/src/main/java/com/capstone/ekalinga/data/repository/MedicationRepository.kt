@@ -3,6 +3,7 @@ package com.capstone.ekalinga.data.repository
 import android.util.Log
 import com.capstone.ekalinga.data.local.dao.MedicationDao
 import com.capstone.ekalinga.data.model.Medication
+import com.capstone.ekalinga.data.remote.SOSPushClient
 import com.capstone.ekalinga.notifications.ReminderScheduler
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.Flow
@@ -17,7 +18,8 @@ import javax.inject.Singleton
 class MedicationRepository @Inject constructor(
     private val medicationDao: MedicationDao,
     private val firestore: FirebaseFirestore,
-    private val reminderScheduler: ReminderScheduler
+    private val reminderScheduler: ReminderScheduler,
+    private val sosPushClient: SOSPushClient
 ) {
     fun getMedications(userId: String): Flow<List<Medication>> {
         return medicationDao.getMedicationsForUser(userId)
@@ -98,13 +100,18 @@ class MedicationRepository @Inject constructor(
     ): Result<Unit> {
         return try {
             medicationDao.getUnsyncedMedicationsForUser(userId).forEach { medication ->
-                firestore.collection("users")
+                val medicationRef = firestore.collection("users")
                     .document(userId)
                     .collection("medications")
                     .document(medication.id)
-                    .set(medication.copy(isSynced = true))
-                    .await()
+                val wasOutOfStock = medicationRef.get().await().getLong("quantityRemaining") == 0L
+                medicationRef.set(medication.copy(isSynced = true)).await()
                 medicationDao.updateMedication(medication.copy(isSynced = true))
+                if (medication.quantityRemaining == 0) {
+                    dispatchOutOfStockAlert(medication)
+                } else if (wasOutOfStock) {
+                    resetOutOfStockAlert(medication)
+                }
             }
 
             val snapshot = firestore.collection("users")
@@ -215,6 +222,9 @@ class MedicationRepository @Inject constructor(
 
             val syncedMed = medication.copy(isSynced = true)
             medicationDao.insertMedication(syncedMed)
+            if (syncedMed.quantityRemaining == 0) {
+                dispatchOutOfStockAlert(syncedMed)
+            }
             Result.success(syncedMed)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -255,6 +265,11 @@ class MedicationRepository @Inject constructor(
                 .set(updatedMed.copy(isSynced = true))
                 .await()
             medicationDao.insertMedication(updatedMed.copy(isSynced = true))
+            if (med.quantityRemaining > 0 && newQuantity == 0) {
+                dispatchOutOfStockAlert(updatedMed)
+            } else if (med.quantityRemaining == 0 && newQuantity > 0) {
+                resetOutOfStockAlert(updatedMed)
+            }
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("MedicationRepo", "Sync failed: ${e.message}")
@@ -282,6 +297,11 @@ class MedicationRepository @Inject constructor(
                 .set(medication.copy(isSynced = true))
                 .await()
             medicationDao.updateMedication(medication.copy(isSynced = true))
+            if (previous.quantityRemaining > 0 && medication.quantityRemaining == 0) {
+                dispatchOutOfStockAlert(medication)
+            } else if (previous.quantityRemaining == 0 && medication.quantityRemaining > 0) {
+                resetOutOfStockAlert(medication)
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -308,6 +328,32 @@ class MedicationRepository @Inject constructor(
             if (e is kotlinx.coroutines.CancellationException) throw e
             Log.e("MedicationRepo", "Failed to delete medication $medicationId for user $userId", e)
             Result.failure(e)
+        }
+    }
+
+    private suspend fun dispatchOutOfStockAlert(medication: Medication) {
+        try {
+            sosPushClient.dispatchMedicationOutOfStockAlert(medication.id)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.e(
+                "MedicationRepo",
+                "Could not notify linked family that medication ${medication.id} is out of stock",
+                error
+            )
+        }
+    }
+
+    private suspend fun resetOutOfStockAlert(medication: Medication) {
+        try {
+            sosPushClient.resetMedicationOutOfStockAlert(medication.id)
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            Log.e(
+                "MedicationRepo",
+                "Could not reset the out-of-stock alert for medication ${medication.id}",
+                error
+            )
         }
     }
 }

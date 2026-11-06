@@ -3,6 +3,7 @@ package com.capstone.ekalinga.data.repository
 import android.util.Log
 import com.capstone.ekalinga.data.local.dao.MedicationDao
 import com.capstone.ekalinga.data.model.Medication
+import com.capstone.ekalinga.data.remote.SOSPushClient
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -22,7 +23,8 @@ import javax.inject.Singleton
 class MedicationDoseRepository @Inject constructor(
     private val firestore: FirebaseFirestore,
     private val medicationDao: MedicationDao,
-    private val firebaseAuth: FirebaseAuth
+    private val firebaseAuth: FirebaseAuth,
+    private val sosPushClient: SOSPushClient
 ) {
     fun observeTakenDoseIds(userId: String, doseDate: String): Flow<Set<String>> = callbackFlow {
         val registration = firestore.collection("users")
@@ -57,6 +59,7 @@ class MedicationDoseRepository @Inject constructor(
         val now = System.currentTimeMillis()
 
         var alreadyTaken = false
+        var becameOutOfStock = false
         firestore.runTransaction { transaction ->
             val existingDose = transaction.get(doseRef)
             if (existingDose.exists()) {
@@ -66,6 +69,8 @@ class MedicationDoseRepository @Inject constructor(
             val remoteMedication = transaction.get(medicationRef)
             check(remoteMedication.exists()) { "Medication could not be found in the account." }
             val currentQuantity = (remoteMedication.getLong("quantityRemaining") ?: 0L).toInt()
+            val newQuantity = (currentQuantity - 1).coerceAtLeast(0)
+            becameOutOfStock = currentQuantity > 0 && newQuantity == 0
             transaction.set(
                 doseRef,
                 mapOf(
@@ -81,7 +86,7 @@ class MedicationDoseRepository @Inject constructor(
             transaction.update(
                 medicationRef,
                 mapOf(
-                    "quantityRemaining" to (currentQuantity - 1).coerceAtLeast(0),
+                    "quantityRemaining" to newQuantity,
                     "isTakenToday" to true,
                     "lastTakenTimestamp" to now,
                     "isSynced" to true
@@ -99,6 +104,18 @@ class MedicationDoseRepository @Inject constructor(
                         lastTakenTimestamp = now,
                         isSynced = true
                     )
+                )
+            }
+        }
+        if (!alreadyTaken && becameOutOfStock) {
+            try {
+                sosPushClient.dispatchMedicationOutOfStockAlert(medication.id)
+            } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                Log.e(
+                    "MedicationDoseRepo",
+                    "Could not notify linked family that medication ${medication.id} is out of stock",
+                    error
                 )
             }
         }

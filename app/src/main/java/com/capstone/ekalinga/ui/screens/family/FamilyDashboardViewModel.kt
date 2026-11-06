@@ -220,7 +220,11 @@ class FamilyDashboardViewModel @Inject constructor(
                                                 }
                                         }
                                     } else {
+                                        val previousIncidentId = _activeSOS.value?.id
                                         _activeSOS.value = null
+                                        if (previousIncidentId != null) {
+                                            SOSMessagingService.clearAlarm(context, previousIncidentId)
+                                        }
                                     }
                                     if (latestAccess.canAccessMessages) {
                                         launch {
@@ -262,9 +266,21 @@ class FamilyDashboardViewModel @Inject constructor(
                                                 medicationDoseRepository.observeTakenDoseIds(
                                                     seniorId,
                                                     doseDate
-                                                ).collectLatest { ids ->
-                                                    _takenDoseIds.value = ids
-                                                }
+                                                )
+                                                    .catch { failure ->
+                                                        if (failure is CancellationException) throw failure
+                                                        android.util.Log.e(
+                                                            "FamilyDashboardVM",
+                                                            "Live dose sync stopped for $seniorId",
+                                                            failure
+                                                        )
+                                                        _error.value =
+                                                            failure.message
+                                                                ?: "Live medication-dose updates are unavailable."
+                                                    }
+                                                    .collectLatest { ids ->
+                                                        _takenDoseIds.value = ids
+                                                    }
                                             }
                                         }
                                     } else {

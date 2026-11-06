@@ -189,6 +189,38 @@ async function firestoreCollection(projectId, path, accessToken) {
   return Array.isArray(result.documents) ? result.documents : [];
 }
 
+async function createFirestoreDocument(projectId, collectionPath, documentId, fields, accessToken) {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${collectionPath
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}?documentId=${encodeURIComponent(documentId)}`;
+  const response = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `******`,
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({ fields })
+  });
+  if (response.status === 409) return false;
+  if (!response.ok) throw new Error(`Firestore document create failed (${response.status}).`);
+  return true;
+}
+
+async function deleteFirestoreDocument(projectId, path, accessToken) {
+  const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/databases/(default)/documents/${path
+    .split("/")
+    .map(encodeURIComponent)
+    .join("/")}`;
+  const response = await fetch(url, {
+    method: "DELETE",
+    headers: { Authorization: `******` }
+  });
+  if (response.status === 404) return false;
+  if (!response.ok) throw new Error(`Firestore document delete failed (${response.status}).`);
+  return true;
+}
+
 function firestoreString(document, field) {
   const value = document?.fields?.[field];
   return typeof value?.stringValue === "string" ? value.stringValue : "";
@@ -271,6 +303,154 @@ async function dispatchSOSFamilyAlert(uid, body, env) {
     if (error instanceof RequestError) throw error;
     console.error(`SOS family alert dispatch failed: ${error.message}`);
     throw new RequestError(502, "Family push alerts could not be sent.");
+  }
+}
+
+async function dispatchMedicationStockAlert(uid, body, env) {
+  if (typeof body.medicationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.medicationId)) {
+    throw new RequestError(400, "The medication is invalid.");
+  }
+  if (typeof env.FCM_SERVICE_ACCOUNT_JSON !== "string" || env.FCM_SERVICE_ACCOUNT_JSON.length === 0) {
+    throw new RequestError(503, "Family push alerts are not configured on the server.");
+  }
+
+  try {
+    const accessToken = await getSOSServiceToken(env);
+    const medication = await firestoreDocument(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/medications/${body.medicationId}`,
+      accessToken
+    );
+    if (
+      !medication ||
+      firestoreString(medication, "userId") !== uid ||
+      medication.fields?.quantityRemaining?.integerValue !== "0"
+    ) {
+      throw new RequestError(404, "The out-of-stock medication could not be found.");
+    }
+
+    const senior = await firestoreDocument(env.FIREBASE_PROJECT_ID, `users/${uid}`, accessToken);
+    if (firestoreString(senior, "role") !== "SENIOR") {
+      throw new RequestError(403, "Medication alerts can only be sent for a senior account.");
+    }
+    const alertStatePath = `users/${uid}/medications/${body.medicationId}/alertState/outOfStock`;
+    if (await firestoreDocument(env.FIREBASE_PROJECT_ID, alertStatePath, accessToken)) {
+      return jsonResponse({ sent: 0, attempted: 0 });
+    }
+
+    const members = await firestoreCollection(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/familyMembers`,
+      accessToken
+    );
+    const recipientTokens = new Set();
+    for (const member of members) {
+      if (member.fields?.canAccessPrescriptions?.booleanValue !== true) continue;
+      const memberUid = member.name?.split("/").at(-1);
+      if (!memberUid) continue;
+      const profile = await firestoreDocument(
+        env.FIREBASE_PROJECT_ID,
+        `users/${memberUid}`,
+        accessToken
+      );
+      if (
+        firestoreString(profile, "role") !== "FAMILY" ||
+        firestoreString(profile, "linkedSeniorId") !== uid
+      ) continue;
+
+      const tokenDocuments = await firestoreCollection(
+        env.FIREBASE_PROJECT_ID,
+        `users/${memberUid}/fcmTokens`,
+        accessToken
+      );
+      for (const tokenDocument of tokenDocuments) {
+        const token = firestoreString(tokenDocument, "token");
+        if (token) recipientTokens.add(token);
+      }
+    }
+
+    const claimed = await createFirestoreDocument(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/medications/${body.medicationId}/alertState`,
+      "outOfStock",
+      {
+        medicationId: { stringValue: body.medicationId },
+        createdAt: { timestampValue: new Date().toISOString() }
+      },
+      accessToken
+    );
+    if (!claimed) return jsonResponse({ sent: 0, attempted: 0 });
+
+    let sent = 0;
+    try {
+      for (const token of recipientTokens) {
+        const response = await sendFCMData(accessToken, env.FIREBASE_PROJECT_ID, token, {
+          type: "MEDICATION_OUT_OF_STOCK",
+          seniorUserId: uid,
+          seniorName: firestoreString(senior, "name"),
+          medicationId: body.medicationId,
+          medicationName: firestoreString(medication, "name")
+        });
+        if (response.ok) {
+          sent += 1;
+        } else {
+          await response.body?.cancel();
+          console.error(`Medication stock FCM send failed (${response.status}).`);
+        }
+      }
+    } catch (error) {
+      if (sent === 0) {
+        await deleteFirestoreDocument(env.FIREBASE_PROJECT_ID, alertStatePath, accessToken);
+      }
+      throw error;
+    }
+    if (sent === 0 && recipientTokens.size > 0) {
+      await deleteFirestoreDocument(env.FIREBASE_PROJECT_ID, alertStatePath, accessToken);
+    }
+    return jsonResponse({ sent, attempted: recipientTokens.size });
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    console.error(`Medication stock family alert dispatch failed: ${error.message}`);
+    throw new RequestError(502, "Family medication alerts could not be sent.");
+  }
+}
+
+async function resetMedicationStockAlert(uid, body, env) {
+  if (typeof body.medicationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.medicationId)) {
+    throw new RequestError(400, "The medication is invalid.");
+  }
+
+  try {
+    const accessToken = await getSOSServiceToken(env);
+    const medication = await firestoreDocument(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/medications/${body.medicationId}`,
+      accessToken
+    );
+    const quantity = Number(medication?.fields?.quantityRemaining?.integerValue);
+    if (
+      !medication ||
+      firestoreString(medication, "userId") !== uid ||
+      !Number.isSafeInteger(quantity) ||
+      quantity <= 0
+    ) {
+      throw new RequestError(409, "Medication stock must be refilled before resetting its alert.");
+    }
+
+    const senior = await firestoreDocument(env.FIREBASE_PROJECT_ID, `users/${uid}`, accessToken);
+    if (firestoreString(senior, "role") !== "SENIOR") {
+      throw new RequestError(403, "Medication alerts can only be reset for a senior account.");
+    }
+    await deleteFirestoreDocument(
+      env.FIREBASE_PROJECT_ID,
+      `users/${uid}/medications/${body.medicationId}/alertState/outOfStock`,
+      accessToken
+    );
+    return jsonResponse({ reset: true });
+  } catch (error) {
+    if (error instanceof RequestError) throw error;
+    console.error(`Medication stock alert reset failed: ${error.message}`);
+    throw new RequestError(502, "Medication alert state could not be reset.");
   }
 }
 
@@ -438,6 +618,12 @@ export default {
       }
       if (body?.action === "sos-ack") {
         return await acknowledgeSOSFamilyAlert(uid, body, env);
+      }
+      if (body?.action === "medication-stock-alert") {
+        return await dispatchMedicationStockAlert(uid, body, env);
+      }
+      if (body?.action === "medication-stock-reset") {
+        return await resetMedicationStockAlert(uid, body, env);
       }
       if (typeof env.GEMINI_API_KEY !== "string" || env.GEMINI_API_KEY.length === 0) {
         return jsonResponse({ error: "The AI service is not configured." }, 503);

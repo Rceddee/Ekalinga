@@ -31,6 +31,21 @@ class SOSPushClient @Inject constructor(
                 .put("incidentId", incidentId)
         ).optInt("sent")
 
+    suspend fun dispatchMedicationOutOfStockAlert(medicationId: String): Int =
+        post(
+            JSONObject()
+                .put("action", "medication-stock-alert")
+                .put("medicationId", medicationId)
+        ).optInt("sent")
+
+    suspend fun resetMedicationOutOfStockAlert(medicationId: String) {
+        post(
+            JSONObject()
+                .put("action", "medication-stock-reset")
+                .put("medicationId", medicationId)
+        )
+    }
+
     private suspend fun post(request: JSONObject): JSONObject {
         val endpoint = BuildConfig.GEMINI_PROXY_URL
             .takeIf(String::isNotBlank)

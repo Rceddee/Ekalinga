@@ -100,10 +100,10 @@ The Worker is placed near Google Cloud's Singapore region (`asia-southeast1`), a
 
 ### SOS push configuration (after completing Firebase setup)
 
-The SOS Worker route sends Firebase Cloud Messaging (FCM) alerts to linked Family accounts with SOS access. FCM itself has no per-message Firebase charge and this flow does not use Cloud Functions. The Worker needs a Google service-account credential stored only as a Cloudflare secret so it can read SOS-authorized family links/device tokens and send FCM messages.
+The Worker sends Firebase Cloud Messaging (FCM) alerts to linked Family accounts with SOS or medication access. Medication alerts are recorded in a per-medication Firestore marker to suppress duplicate pushes; the Android app asks the Worker to clear that marker after stock is refilled above zero. FCM itself has no per-message Firebase charge and this flow does not use Cloud Functions. The Worker needs a Google service-account credential stored only as a Cloudflare secret so it can read Firestore links and device tokens, write/delete alert markers, and send FCM messages.
 
 1. In Google Cloud Console for the Firebase project, enable the **Firebase Cloud Messaging API**.
-2. Create a dedicated service account and grant only the permissions needed to read Firestore (`Cloud Datastore Viewer`) and send FCM (`Firebase Cloud Messaging API Admin`). Do not use a user account key or the Firebase Admin SDK credential in the Android app.
+2. Create a dedicated service account and grant the permissions needed to read/write Firestore (`Cloud Datastore User`) and send FCM (`Firebase Cloud Messaging API Admin`). Firestore write access is required for the deduplication marker. Do not use a user account key or the Firebase Admin SDK credential in the Android app.
 3. Create a JSON key for that service account, then store the entire JSON securely as a Cloudflare Worker secret from `gemini-proxy/`:
 
    ```powershell
@@ -138,7 +138,7 @@ The senior's phone can submit SMS directly through its SIM after the user grants
 
 ### Step 5: Configure secure Family Connect rules
 
-Family linking uses Firestore-only one-time invites; Cloud Functions and Cloud Functions billing are not required. The senior creates a high-entropy invite code that expires after 15 minutes. A family member redeems it in one atomic Firestore batch that marks the invite used, creates the membership and limited senior summary, and updates the family link. The rules permit family members to read and upload senior records, appointments, medications, and active SOS incident data only when the senior has enabled the corresponding sharing permission.
+Family linking uses Firestore-only one-time invites; Cloud Functions and Cloud Functions billing are not required. The senior creates a high-entropy invite code that expires after 2 minutes. A family member redeems it in one atomic Firestore batch that marks the invite used, creates the membership and limited senior summary, and updates the family link. The rules permit family members to read and upload senior records, appointments, medications, and active SOS incident data only when the senior has enabled the corresponding sharing permission. With FCM service-account credentials configured for the Cloudflare Worker, linked family members who have medication access receive a push alert when a shared medication reaches zero stock.
 
 1. Review `firestore.rules` and test it with the Firestore Emulator:
 
