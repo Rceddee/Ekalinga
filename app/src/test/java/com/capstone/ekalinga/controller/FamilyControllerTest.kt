@@ -10,6 +10,7 @@ import com.capstone.ekalinga.data.repository.FamilyRepository
 import com.capstone.ekalinga.data.repository.HealthRecordRepository
 import com.capstone.ekalinga.data.repository.LinkedSeniorSummary
 import com.capstone.ekalinga.data.repository.MedicationRepository
+import com.google.firebase.firestore.FirebaseFirestore
 import com.capstone.ekalinga.notifications.ReminderScheduler
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -63,6 +64,33 @@ class FamilyControllerTest {
         coVerify { familyInviteRepository.redeemInvite(caregiver, "ABCD234567") }
         coVerify { familyRepository.cacheFamilyMember(access) }
         coVerify { authRepository.refreshUserProfile() }
+    }
+
+    @Test
+    fun `invite codes are generated and normalized as 10-character one-time codes`() {
+        val repository = FamilyInviteRepository(mockk<FirebaseFirestore>(relaxed = true))
+        val generateMethod = FamilyInviteRepository::class.java.getDeclaredMethod("generateInviteCode")
+        val normalizeMethod = FamilyInviteRepository::class.java.getDeclaredMethod(
+            "normalizeInviteCode",
+            String::class.java
+        )
+        generateMethod.isAccessible = true
+        normalizeMethod.isAccessible = true
+
+        val generated = generateMethod.invoke(repository) as String
+        val normalized = normalizeMethod.invoke(repository, generated) as String
+
+        assertEquals(10, generated.length)
+        assertEquals(generated, normalized)
+        assertEquals("", normalizeMethod.invoke(repository, "SHORT"))
+    }
+
+    @Test
+    fun `invite codes expire after two minutes`() {
+        val field = FamilyInviteRepository::class.java.getDeclaredField("INVITE_TTL_MILLIS")
+        field.isAccessible = true
+
+        assertEquals(2 * 60 * 1000L, field.getLong(null))
     }
 
     @Test

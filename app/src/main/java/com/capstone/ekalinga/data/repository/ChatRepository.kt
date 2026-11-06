@@ -108,7 +108,10 @@ class ChatRepository @Inject constructor(
         reason: String
     ): Result<ChatMessage> {
         val localResponse = ClinicalKnowledgeEngine.evaluate(query, healthContext)
-        val responseText = if (localResponse.responseText.startsWith("💡 **E-KALINGA Health Assistant Advice**")) {
+        val adviceHeading = localResponse.responseText
+        val isAdviceFallback = adviceHeading.contains("E-KALINGA Chatbot Advice") ||
+            adviceHeading.contains("E-KALINGA Chatbot guidance")
+        val responseText = if (isAdviceFallback) {
             "$reason I can answer broader questions when the AI connection is available. Please try again when you're online. If this is an emergency, call local emergency services or use SOS."
         } else {
             "${localResponse.responseText}\n\n$reason This is limited built-in guidance, not a complete AI answer."

@@ -1,5 +1,6 @@
 package com.capstone.ekalinga.ui.screens.medication
 
+import android.app.TimePickerDialog
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
@@ -24,6 +25,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
@@ -60,6 +62,9 @@ import com.capstone.ekalinga.ui.components.GradientButton
 import com.capstone.ekalinga.ui.navigation.Screen
 import com.capstone.ekalinga.ui.theme.LightPrimary
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -85,6 +90,35 @@ fun AddMedicationScreen(
     val prescriptionSetupIndex =
         navController.currentBackStackEntry?.arguments?.getInt("prescriptionSetupIndex", -1) ?: -1
     val timePeriod by viewModel.timePeriod.collectAsState()
+    val openMedicationTimePicker = {
+        val parsedTime = listOf("h:mm a", "hh:mm a", "H:mm", "HH:mm")
+            .firstNotNullOfOrNull { pattern ->
+                runCatching {
+                    SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }.parse(timeInput)
+                }.getOrNull()
+            }
+        val calendar = Calendar.getInstance().apply {
+            if (parsedTime != null) {
+                time = parsedTime
+            } else {
+                set(Calendar.HOUR_OF_DAY, 8)
+                set(Calendar.MINUTE, 0)
+            }
+        }
+        TimePickerDialog(
+            context,
+            { _, hour, minute ->
+                calendar.set(Calendar.HOUR_OF_DAY, hour)
+                calendar.set(Calendar.MINUTE, minute)
+                viewModel.onTimeInputChanged(
+                    SimpleDateFormat("hh:mm a", Locale.US).format(calendar.time)
+                )
+            },
+            calendar.get(Calendar.HOUR_OF_DAY),
+            calendar.get(Calendar.MINUTE),
+            false
+        ).show()
+    }
 
     fun returnFromPrescriptionSetup(saved: Boolean) {
         if (prescriptionSetupIndex >= 0) {
@@ -144,9 +178,10 @@ fun AddMedicationScreen(
             )
         }
 
-        viewModel.onInitialStockChanged(
-            prefillData.optString("quantity").toIntOrNull()?.coerceAtLeast(0) ?: 0
-        )
+        prefillData.optString("quantity")
+            .toIntOrNull()
+            ?.coerceAtLeast(0)
+            ?.let(viewModel::onInitialStockChanged)
     }
 
     // Observe OCR text from CameraScreen if opened from AddMedication
@@ -198,9 +233,9 @@ fun AddMedicationScreen(
                         viewModel.clearTimes()
                     }
                     // Auto-fill initial stock from OCR quantity
-                    viewModel.onInitialStockChanged(
-                        firstMed.quantity.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                    )
+                    firstMed.quantity.toIntOrNull()
+                        ?.coerceAtLeast(0)
+                        ?.let(viewModel::onInitialStockChanged)
                 }
             }
             navController.currentBackStackEntry?.savedStateHandle?.remove<String>("ocr_text")
@@ -263,11 +298,19 @@ fun AddMedicationScreen(
                 .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Medication Name
+            Text(
+                text = "Medication details",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF172722),
+                modifier = Modifier.align(Alignment.Start)
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+
             OutlinedTextField(
                 value = name,
                 onValueChange = { viewModel.onNameChanged(it) },
-                label = { Text("Medication Name", color = Color(0xFF4E5D55)) },
+                label = { Text("Medication Name", color = Color(0xFF4E5D55), fontSize = 15.sp) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color(0xFF172722),
@@ -275,7 +318,7 @@ fun AddMedicationScreen(
                     focusedBorderColor = LightPrimary,
                     unfocusedBorderColor = Color(0xFF94A3B8)
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().height(64.dp)
             )
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -312,11 +355,20 @@ fun AddMedicationScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Dosage
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Dose and schedule",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = Color(0xFF172722),
+                modifier = Modifier.align(Alignment.Start)
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
             OutlinedTextField(
                 value = dosage,
                 onValueChange = { viewModel.onDosageChanged(it) },
-                label = { Text("Dosage (e.g. 500mg)", color = Color(0xFF4E5D55)) },
+                label = { Text("Dosage (e.g. 500mg)", color = Color(0xFF4E5D55), fontSize = 15.sp) },
                 singleLine = true,
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedTextColor = Color(0xFF172722),
@@ -324,12 +376,11 @@ fun AddMedicationScreen(
                     focusedBorderColor = LightPrimary,
                     unfocusedBorderColor = Color(0xFF94A3B8)
                 ),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().height(64.dp)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
 
-            // Frequency Header & Presets
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -345,7 +396,7 @@ fun AddMedicationScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFFE7F1EB))
-                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = frequency.ifBlank { "Select schedule" },
@@ -355,6 +406,13 @@ fun AddMedicationScreen(
                     )
                 }
             }
+            Text(
+                text = "Choose the day pattern that matches the medication plan.",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF68766F),
+                modifier = Modifier.align(Alignment.Start).padding(top = 4.dp)
+            )
             Spacer(modifier = Modifier.height(10.dp))
 
             // Presets Row
@@ -372,7 +430,7 @@ fun AddMedicationScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(44.dp)
+                            .height(48.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(if (selected) Color(0xFF176653) else Color(0xFFE1E7E2))
                             .clickable { viewModel.selectPresetFrequency(key) },
@@ -381,7 +439,7 @@ fun AddMedicationScreen(
                         Text(
                             text = label,
                             color = if (selected) Color.White else Color(0xFF1E293B),
-                            fontSize = 11.5.sp,
+                            fontSize = 12.sp,
                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
@@ -391,11 +449,10 @@ fun AddMedicationScreen(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // 7-Day Toggle Buttons (Mon, Tue, Wed, Thu, Fri, Sat, Sun)
             Text(
                 text = "Select Specific Days:",
                 fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color(0xFF4E5D55),
                 modifier = Modifier.align(Alignment.Start)
             )
@@ -411,7 +468,7 @@ fun AddMedicationScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .height(46.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (isDayActive) Color(0xFF176653) else Color(0xFFE1E7E2))
                             .clickable { viewModel.toggleDay(day) },
@@ -433,9 +490,16 @@ fun AddMedicationScreen(
             Text(
                 text = "Time of Day (Schedule Section)",
                 fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color(0xFF35463F),
                 modifier = Modifier.align(Alignment.Start)
+            )
+            Text(
+                text = "Pick the time group that matches the medication reminder.",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF68766F),
+                modifier = Modifier.align(Alignment.Start).padding(top = 4.dp)
             )
             Spacer(modifier = Modifier.height(8.dp))
 
@@ -449,7 +513,7 @@ fun AddMedicationScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(42.dp)
+                            .height(46.dp)
                             .clip(RoundedCornerShape(20.dp))
                             .background(if (selected) Color(0xFF176653) else Color(0xFFE1E7E2))
                             .clickable { viewModel.onTimePeriodChanged(p) },
@@ -471,7 +535,7 @@ fun AddMedicationScreen(
             Text(
                 text = "Schedule Times",
                 fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color(0xFF35463F),
                 modifier = Modifier.align(Alignment.Start)
             )
@@ -483,8 +547,9 @@ fun AddMedicationScreen(
             ) {
                 OutlinedTextField(
                     value = timeInput,
-                    onValueChange = { viewModel.onTimeInputChanged(it) },
-                    label = { Text("e.g. 08:00 AM", color = Color(0xFF4E5D55)) },
+                    onValueChange = {},
+                    readOnly = true,
+                    label = { Text("e.g. 08:00 AM", color = Color(0xFF4E5D55), fontSize = 15.sp) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedTextColor = Color(0xFF172722),
@@ -492,8 +557,24 @@ fun AddMedicationScreen(
                         focusedBorderColor = LightPrimary,
                         unfocusedBorderColor = Color(0xFF94A3B8)
                     ),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(64.dp)
+                        .clickable(onClick = openMedicationTimePicker)
                 )
+                Spacer(modifier = Modifier.width(8.dp))
+                IconButton(
+                    onClick = openMedicationTimePicker,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .background(Color(0xFFE7F1EB), RoundedCornerShape(12.dp))
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AccessTime,
+                        contentDescription = "Choose medication time",
+                        tint = Color(0xFF176653)
+                    )
+                }
                 Spacer(modifier = Modifier.width(8.dp))
                 IconButton(
                     onClick = { viewModel.addTime() },
@@ -539,11 +620,10 @@ fun AddMedicationScreen(
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            // Initial Stock (Pill Count)
             Text(
                 text = "Initial Pill Count",
                 fontSize = 14.5.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.ExtraBold,
                 color = Color(0xFF35463F),
                 modifier = Modifier.align(Alignment.Start)
             )
@@ -565,7 +645,7 @@ fun AddMedicationScreen(
                 // Minus button
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(52.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFFE1E7E2))
                         .clickable {
@@ -573,7 +653,7 @@ fun AddMedicationScreen(
                         },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("−", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF172722))
+                    Text("−", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF172722))
                 }
 
                 OutlinedTextField(
@@ -582,7 +662,7 @@ fun AddMedicationScreen(
                         val parsed = str.filter { it.isDigit() }.toIntOrNull() ?: 0
                         viewModel.onInitialStockChanged(parsed.coerceIn(0, 9999))
                     },
-                    label = { Text("Qty", color = Color(0xFF4E5D55)) },
+                    label = { Text("Qty", color = Color(0xFF4E5D55), fontSize = 15.sp) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     colors = OutlinedTextFieldDefaults.colors(
@@ -591,19 +671,18 @@ fun AddMedicationScreen(
                         focusedBorderColor = LightPrimary,
                         unfocusedBorderColor = Color(0xFF94A3B8)
                     ),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f).height(64.dp)
                 )
 
-                // Plus button
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(52.dp)
                         .clip(RoundedCornerShape(12.dp))
                         .background(Color(0xFF176653))
                         .clickable { viewModel.onInitialStockChanged(initialStock + 1) },
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("+", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text("+", fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
                 }
             }
 
@@ -618,7 +697,7 @@ fun AddMedicationScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(40.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selected) Color(0xFF176653) else Color(0xFFF1F5F9))
                             .clickable { viewModel.onInitialStockChanged(qty) },

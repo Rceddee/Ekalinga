@@ -133,10 +133,17 @@ class HomeViewModel @Inject constructor(
                             timeZoneId = list.firstOrNull()?.timeZoneId
                                 ?: java.util.TimeZone.getDefault().id
                         )
-                    ).collectLatest {
-                        _takenDoseIds.value = it
-                        updateDoseCounts(list, it)
-                    }
+                    )
+                        .catch { error ->
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            android.util.Log.e("HomeVM", "Live dose sync stopped for $uid", error)
+                            _doseError.value =
+                                "Dose status could not be refreshed. Check your connection and permissions."
+                        }
+                        .collectLatest {
+                            _takenDoseIds.value = it
+                            updateDoseCounts(list, it)
+                        }
                 }
             }
 

@@ -35,6 +35,6 @@ class ClinicalKnowledgeEngineTest {
     fun `evaluate returns general wellness advice for other queries`() {
         val result = ClinicalKnowledgeEngine.evaluate("How can I stay active today?")
         assertFalse(result.isEmergency)
-        assertTrue(result.responseText.contains("Health Assistant Advice"))
+        assertTrue(result.responseText.contains("E-KALINGA Chatbot"))
     }
 }

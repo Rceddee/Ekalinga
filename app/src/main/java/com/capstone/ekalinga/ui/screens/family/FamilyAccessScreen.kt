@@ -215,7 +215,7 @@ fun FamilyAccessScreen(
                             Spacer(modifier = Modifier.height(14.dp))
 
                             Text(
-                                text = "Create a one-time code for a family member you approve. It expires after 15 minutes.",
+                                text = "Create a one-time code for a family member you approve. It expires after 2 minutes.",
                                 fontSize = 12.5.sp,
                                 color = Color(0xFF68766F),
                                 lineHeight = 16.sp,

@@ -41,8 +41,8 @@ service cloud.firestore {
 
     function validInviteCode(code) {
       return code is string
-        && code.size() == 20
-        && code.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{20}$');
+        && code.size() == 10
+        && code.matches('^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{10}$');
     }
 
     function validInviteForLink(code, seniorUid, caregiverUid) {
@@ -156,7 +156,7 @@ service cloud.firestore {
         && data.canAccessAppointments is bool
         && data.createdAt == request.time
         && data.expiresAt > request.time
-        && data.expiresAt <= request.time + duration.value(15, 'm')
+        && data.expiresAt <= request.time + duration.value(2, 'm')
         && data.used == false
         && data.redeemedByUid == '';
     }

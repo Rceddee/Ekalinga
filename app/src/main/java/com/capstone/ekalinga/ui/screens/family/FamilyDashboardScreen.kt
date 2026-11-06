@@ -224,7 +224,7 @@ fun FamilyDashboardScreen(
                                     onValueChange = { viewModel.onLinkInputChanged(it) },
                                     label = { Text("Invite code") },
                                     placeholder = { Text("Enter your 10-character code") },
-                                    supportingText = { Text("Invite codes expire after 15 minutes and can be used once.") },
+                                    supportingText = { Text("Invite codes expire after 2 minutes and can be used once.") },
                                     singleLine = true,
                                     shape = RoundedCornerShape(16.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
@@ -427,6 +427,57 @@ fun FamilyDashboardScreen(
                         }
 
                         Spacer(modifier = Modifier.height(22.dp))
+
+                        val accessSummaryText = when {
+                            !canAccessPrescriptions && !canAccessHealthRecords && !canAccessAppointments && !canAccessSOS -> "Limited view"
+                            canAccessPrescriptions && canAccessHealthRecords && canAccessAppointments -> "Full access"
+                            else -> "Shared access"
+                        }
+
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = Color(0xFFEEF7F5)),
+                            border = BorderStroke(1.dp, Color(0xFFBFE2DD)),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Shared health access",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF176653),
+                                        letterSpacing = 0.8.sp
+                                    )
+                                    Text(
+                                        text = accessSummaryText,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color(0xFF1B2D2A)
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = Color(0xFFDBF5ED),
+                                    modifier = Modifier.padding(start = 8.dp)
+                                ) {
+                                    Text(
+                                        text = if (canAccessSOS) "SOS enabled" else "Monitoring only",
+                                        color = Color(0xFF0F7A66),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                            }
+                        }
+
                         Text(
                             text = "TODAY AT A GLANCE",
                             fontSize = 11.sp,
@@ -551,9 +602,9 @@ fun FamilyDashboardScreen(
                                         )
                                     },
                                     shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(50.dp)
+                                    modifier = Modifier.fillMaxWidth().padding(top = 10.dp).height(54.dp)
                                 ) {
-                                    Text("Add medication")
+                                    Text("Add medication", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -574,11 +625,11 @@ fun FamilyDashboardScreen(
                                     )
                                 },
                                 shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier.fillMaxWidth().height(50.dp)
+                                modifier = Modifier.fillMaxWidth().height(54.dp)
                             ) {
                                 Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Add appointment", fontWeight = FontWeight.Bold)
+                                Text("Add appointment", fontSize = 15.sp, fontWeight = FontWeight.Bold)
                             }
                             Spacer(modifier = Modifier.height(8.dp))
                             if (upcomingAppointments.isEmpty()) {
@@ -798,26 +849,26 @@ private fun FamilySummaryCard(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(
-                modifier = Modifier.size(32.dp).clip(RoundedCornerShape(11.dp)).background(tint),
+                modifier = Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(tint),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(17.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
             }
             Text(
                 text = value,
-                fontSize = 20.sp,
+                fontSize = 22.sp,
                 fontWeight = FontWeight.ExtraBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
             Text(
                 text = label,
-                fontSize = 11.sp,
-                lineHeight = 14.sp,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 minLines = 2
@@ -863,7 +914,7 @@ fun FamilyListSection(
     actionButton: @Composable (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    var expanded by rememberSaveable(title, "initially-collapsed") { mutableStateOf(false) }
+    var expanded by rememberSaveable(title, "initially-expanded") { mutableStateOf(true) }
     val shape = RoundedCornerShape(22.dp)
 
     Card(

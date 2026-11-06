@@ -344,12 +344,15 @@ object OcrParser {
             .replace(Regex("""(?i)\b1x\s*a\s*day\b"""), "Mon-Sun")
             .replace(Regex("""(?i)\b2x\s*a\s*day\b"""), "Twice Daily")
             .replace(Regex("""(?i)\b3x\s*a\s*day\b"""), "3 Times Daily")
-            .replace(Regex("""(?i)\bo\.d\.\b"""), "OD")
-            .replace(Regex("""(?i)\bb\.i\.d\.\b"""), "BID")
+            .replace(Regex("""(?i)\bo\.d\.?\b"""), "OD")
+            .replace(Regex("""(?i)\bb\.i\.d\.?\b"""), "BID")
+            .replace(Regex("""(?i)\bb\.d\.?\b"""), "BID")
             .replace(Regex("""(?i)\bt\.?\s*i\.?\s*d\.?\b"""), "TID")
-            .replace(Regex("""(?i)\bq\.i\.d\.\b"""), "QID")
-            .replace(Regex("""(?i)\bh\.s\.\b"""), "HS")
-            .replace(Regex("""(?i)\bp\.r\.n\.\b"""), "PRN")
+            .replace(Regex("""(?i)\bt\.d\.s\.?\b"""), "TID")
+            .replace(Regex("""(?i)\bq\.i\.d\.?\b"""), "QID")
+            .replace(Regex("""(?i)\bq\.d\.s\.?\b"""), "QID")
+            .replace(Regex("""(?i)\bh\.s\.?\b"""), "HS")
+            .replace(Regex("""(?i)\bp\.r\.n\.?\b"""), "PRN")
     }
 
     /**
@@ -424,19 +427,19 @@ object OcrParser {
         }.distinct().toList()
 
         return when {
-            textLower.contains("tid") || textLower.contains("3 times") || textLower.contains("thrice") || textLower.contains("3x") || textLower.contains("q8h") -> {
+            textLower.contains("tid") || textLower.contains("tds") || textLower.contains("3 times") || textLower.contains("thrice") || textLower.contains("3x") || textLower.contains("q8h") -> {
                 var freq = "3 Times Daily (Mon-Sun)"
                 if (textLower.contains("after meal") || textLower.contains("pc")) freq += " After Meals"
                 else if (textLower.contains("before meal") || textLower.contains("ac")) freq += " Before Meals"
                 Pair(freq, times)
             }
-            textLower.contains("bid") || textLower.contains("2 times") || textLower.contains("twice") || textLower.contains("2x") || textLower.contains("q12h") -> {
+            textLower.contains("bid") || textLower.contains("bd") || textLower.contains("2 times") || textLower.contains("twice") || textLower.contains("2x") || textLower.contains("q12h") -> {
                 var freq = "Twice Daily (Mon-Sun)"
                 if (textLower.contains("after meal") || textLower.contains("pc")) freq += " After Meals"
                 else if (textLower.contains("before meal") || textLower.contains("ac")) freq += " Before Meals"
                 Pair(freq, times)
             }
-            textLower.contains("qid") || textLower.contains("4 times") || textLower.contains("4x") || textLower.contains("q6h") -> {
+            textLower.contains("qid") || textLower.contains("qds") || textLower.contains("4 times") || textLower.contains("4x") || textLower.contains("q6h") -> {
                 Pair("4 Times Daily (Mon-Sun)", times)
             }
             textLower.contains("bedtime") || textLower.contains("at night") || textLower.contains("gabi") || textLower.contains("hs") || textLower.contains("qhs") -> {

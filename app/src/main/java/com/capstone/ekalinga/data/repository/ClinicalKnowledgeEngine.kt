@@ -48,7 +48,7 @@ object ClinicalKnowledgeEngine {
             q.contains("good evening") || q == "kamusta" || q == "kumusta" || q == "magandang araw" ||
             q == "magandang umaga" || q == "magandang hapon" || q == "magandang gabi") {
             return TriageResult(
-                responseText = "Magandang araw po! Ako ang inyong **E-KALINGA AI Health Assistant**.\n\n" +
+                responseText = "Magandang araw po! Ako ang inyong **E-KALINGA Chatbot**.\n\n" +
                         "Narito po ako upang alalayan kayo sa inyong kalusugan bilang senior citizen. Maaari ninyo akong tanungin ukol sa:\n" +
                         "• **Inyong mga Gamot**: Oras ng pag-inom, tamang dosis, at paalala kung may nakaligtaan\n" +
                         "• **Sintomas at Pakiramdam**: High blood, diabetes, pananakit ng kasukasuan, ubo, lagnat, o pagkahilo\n" +
@@ -248,7 +248,8 @@ object ClinicalKnowledgeEngine {
 
         // 18. INTELLIGENT DYNAMIC FALLBACK
         return TriageResult(
-            responseText = "💡 **E-KALINGA Health Assistant Advice**\n\n" +
+            responseText = "💡 **E-KALINGA Chatbot Advice**\n\n" +
+                    "**E-KALINGA Chatbot guidance**\n\n" +
                     "Salamat po sa inyong pagtatanong ukol sa: *\"$query\"*.\n\n" +
                     "Para sa inyong kalusugan at kaligtasan bilang senior citizen:\n" +
                     "• **Subaybayan ang Nararamdaman**: Alamin kung kailan nagsimula ang sintomas at kung may kaakibat na pananakit o pagkahilo.\n" +

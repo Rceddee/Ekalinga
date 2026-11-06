@@ -25,7 +25,7 @@ const {
 const PROJECT_ID = "ekalinga-rules-test";
 const SENIOR_ID = "senior-test";
 const FAMILY_ID = "family-test";
-const CODE = "23456789ABCDEFGHJKLM";
+const CODE = "23456789AB";
 
 let testEnvironment;
 
@@ -39,7 +39,7 @@ function inviteData(overrides = {}) {
     canAccessMessages: true,
     canAccessAppointments: true,
     createdAt: serverTimestamp(),
-    expiresAt: Timestamp.fromMillis(Date.now() + 15 * 60 * 1000),
+    expiresAt: Timestamp.fromMillis(Date.now() + 2 * 60 * 1000),
     used: false,
     redeemedByUid: "",
     ...overrides,
@@ -231,11 +231,20 @@ test("caregiver can redeem a fresh invite over stale membership and summary docu
   assert.equal(member.data().canAccessAppointments, true);
 });
 
-test("invite creation rejects a code with an expiry beyond the 15-minute window", async () => {
+test("invite creation rejects a code with an expiry beyond the two-minute window", async () => {
   const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
   await assertFails(setDoc(
     doc(seniorDb, "familyInvites", CODE),
-    inviteData({ expiresAt: Timestamp.fromMillis(Date.now() + 60 * 60 * 1000) }),
+    inviteData({ expiresAt: Timestamp.fromMillis(Date.now() + 3 * 60 * 1000) }),
+  ));
+});
+
+test("invite rules accept the app's 10-character code and reject legacy 20-character codes", async () => {
+  const seniorDb = testEnvironment.authenticatedContext(SENIOR_ID).firestore();
+  await assertSucceeds(setDoc(doc(seniorDb, "familyInvites", CODE), inviteData()));
+  await assertFails(setDoc(
+    doc(seniorDb, "familyInvites", "23456789ABCDEFGHJKLM"),
+    inviteData(),
   ));
 });
 

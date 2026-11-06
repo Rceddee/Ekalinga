@@ -81,7 +81,7 @@ class PrescriptionAnalyzer @Inject constructor(
                                 dosage = item.optString("dosage").trim(),
                                 frequency = item.optString("frequency").trim(),
                                 recommendedTimes = times,
-                                quantity = item.optString("quantity").trim().ifBlank { "0" },
+                                quantity = item.optString("quantity").trim(),
                                 date = json.optString("date").ifBlank { localResult.date },
                                 doctor = json.optString("doctor").ifBlank { localResult.doctor },
                                 instructions = ""

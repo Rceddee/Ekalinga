@@ -306,7 +306,7 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         QuickActionCard(
-                            title = "AI Consult",
+                            title = "E-KALINGA Chatbot",
                             icon = Icons.Default.AutoAwesome,
                             iconTint = Color(0xFF0284C7),
                             iconBg = Color(0xFFE0F2FE),

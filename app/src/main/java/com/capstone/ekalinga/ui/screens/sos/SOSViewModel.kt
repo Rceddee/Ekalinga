@@ -14,6 +14,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
@@ -67,8 +69,6 @@ class SOSViewModel @Inject constructor(
     private var lastLat: Double? = null
     private var lastLng: Double? = null
 
-    private var contactsJob: kotlinx.coroutines.Job? = null
-
     init {
         fetchCurrentLocation()
         observeCurrentUser()
@@ -82,40 +82,57 @@ class SOSViewModel @Inject constructor(
                     ?: "Senior"
                 _userName.value = name
 
-                val uid = user?.id ?: sosController.currentUserId ?: return@collectLatest
-                loadContactsFor(uid)
-                launch {
-                    runCatching {
-                        val token = FirebaseMessaging.getInstance().token.await()
-                        sosController.registerDeviceToken(uid, token).onFailure { error ->
-                            android.util.Log.e("SOSViewModel", "Could not register family alert token", error)
-                        }
-                    }.onFailure { error ->
-                        if (error is kotlinx.coroutines.CancellationException) throw error
-                        android.util.Log.e("SOSViewModel", "Could not retrieve family alert token", error)
-                    }
+                val uid = user?.id ?: sosController.currentUserId
+                if (uid.isNullOrBlank()) {
+                    _contacts.value = emptyList()
+                    _activeIncident.value = null
+                    _unreadNotificationsCount.value = 0
+                    return@collectLatest
                 }
-                launch {
-                    sosController.observeActiveIncident(uid).collectLatest { incident ->
-                        _activeIncident.value = incident
-                    }
-                }
-                
-                // Observe unread notifications
-                launch {
-                    notificationController.getUnreadCount(uid).collectLatest { count ->
-                        _unreadNotificationsCount.value = count
-                    }
-                }
-            }
-        }
-    }
 
-    private fun loadContactsFor(uid: String) {
-        contactsJob?.cancel()
-        contactsJob = viewModelScope.launch {
-            sosController.getContacts(uid).collectLatest { list ->
-                _contacts.value = list
+                coroutineScope {
+                    launch {
+                        runCatching {
+                            val token = FirebaseMessaging.getInstance().token.await()
+                            sosController.registerDeviceToken(uid, token).onFailure { error ->
+                                android.util.Log.e("SOSViewModel", "Could not register family alert token", error)
+                            }
+                        }.onFailure { error ->
+                            if (error is kotlinx.coroutines.CancellationException) throw error
+                            android.util.Log.e("SOSViewModel", "Could not retrieve family alert token", error)
+                        }
+                    }
+
+                    launch {
+                        sosController.observeActiveIncident(uid)
+                            .catch { error ->
+                                if (error is kotlinx.coroutines.CancellationException) throw error
+                                android.util.Log.e(
+                                    "SOSViewModel",
+                                    "Live SOS updates stopped for $uid",
+                                    error
+                                )
+                                _sosStatus.value =
+                                    "Live SOS updates are unavailable. Check your connection and permissions."
+                            }
+                            .collectLatest { incident ->
+                                _activeIncident.value = incident
+                            }
+                    }
+
+                    launch {
+                        notificationController.getUnreadCount(uid).collectLatest { count ->
+                            _unreadNotificationsCount.value = count
+                        }
+                    }
+
+                    launch {
+                        sosController.getContacts(uid)
+                            .collectLatest { list ->
+                                _contacts.value = list
+                            }
+                    }
+                }
             }
         }
     }

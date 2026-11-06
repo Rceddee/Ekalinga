@@ -1,7 +1,5 @@
 package com.capstone.ekalinga.ui.screens.appointments
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.EventRepeat
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material3.Button
@@ -41,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -263,7 +259,6 @@ fun UpcomingAppointmentCard(
     onCancel: () -> Unit = {},
     onReschedule: () -> Unit = {}
 ) {
-    val context = LocalContext.current
     var showCancelDialog by remember { mutableStateOf(false) }
 
     if (showCancelDialog) {
@@ -377,7 +372,7 @@ fun UpcomingAppointmentCard(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
-                // Action Buttons: Done & Reschedule & Map
+                // Action Buttons: Done & Reschedule
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -400,34 +395,13 @@ fun UpcomingAppointmentCard(
                         onClick = onReschedule,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
-                            .weight(1.1f)
+                            .weight(1.4f)
                             .height(38.dp),
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)
                     ) {
                         Icon(Icons.Default.EventRepeat, null, tint = Color(0xFF176653), modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Reschedule", fontSize = 11.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF176653))
-                    }
-
-                    Button(
-                        onClick = {
-                            val location = appointment.clinicLocation.ifEmpty { appointment.location }
-                            val gmmIntentUri = Uri.parse("geo:0,0?q=${Uri.encode(location)}")
-                            val mapIntent = Intent(Intent.ACTION_VIEW, gmmIntentUri).apply {
-                                setPackage("com.google.android.apps.maps")
-                            }
-                            try { context.startActivity(mapIntent) } catch (_: Exception) {}
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = LightPrimary),
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp),
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)
-                    ) {
-                        Icon(Icons.Default.Directions, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Map", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }

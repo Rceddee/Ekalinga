@@ -204,7 +204,7 @@ fun LoginScreen(
             )
             Text(
                 text = "Sign in to continue",
-                fontSize = 14.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Medium,
                 color = Color(0xFFB2DFDB)
             )
@@ -228,15 +228,15 @@ fun LoginScreen(
                 ) {
                     Text(
                         text = "Sign In",
-                        fontSize = 24.sp,
+                        fontSize = 26.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF172722)
                     )
                     Text(
                         text = "Enter your registered credentials to continue",
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         color = Color(0xFF68766F),
-                        modifier = Modifier.padding(top = 4.dp)
+                        modifier = Modifier.padding(top = 6.dp)
                     )
 
                     Spacer(modifier = Modifier.height(24.dp))
@@ -244,7 +244,7 @@ fun LoginScreen(
                     // Email Field
                     Text(
                         text = "Email Address",
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF35463F)
                     )
@@ -268,7 +268,8 @@ fun LoginScreen(
                         keyboardActions = KeyboardActions(
                             onNext = { focusManager.moveFocus(FocusDirection.Down) }
                         ),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color(0xFF176653),
                             unfocusedBorderColor = Color(0xFFE1E7E2),
@@ -277,7 +278,9 @@ fun LoginScreen(
                             focusedTextColor = Color(0xFF172722),
                             unfocusedTextColor = Color(0xFF172722)
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp)
                     )
 
                     Spacer(modifier = Modifier.height(18.dp))
@@ -285,7 +288,7 @@ fun LoginScreen(
                     // Password Field
                     Text(
                         text = "Password",
-                        fontSize = 13.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color(0xFF35463F)
                     )
@@ -323,7 +326,8 @@ fun LoginScreen(
                                 viewModel.login()
                             }
                         ),
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 16.sp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color(0xFF176653),
                             unfocusedBorderColor = Color(0xFFE1E7E2),
@@ -332,7 +336,9 @@ fun LoginScreen(
                             focusedTextColor = Color(0xFF172722),
                             unfocusedTextColor = Color(0xFF172722)
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(60.dp)
                     )
 
                     Spacer(modifier = Modifier.height(28.dp))
@@ -374,14 +380,14 @@ fun LoginScreen(
                 Text(
                     text = "Don't have an account? ",
                     color = Color(0xFF4E5D55),
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
                     text = "Create Account",
                     color = Color(0xFF00695C),
                     fontWeight = FontWeight.ExtraBold,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     modifier = Modifier.clickable {
                         navController.navigate(Screen.SignUp.route)
                     }

@@ -95,7 +95,7 @@ fun ChatBubble(
             ) {
                 Icon(
                     imageVector = Icons.Default.AutoAwesome,
-                    contentDescription = "AI Assistant",
+                    contentDescription = "E-KALINGA Chatbot",
                     tint = Color(0xFF176653),
                     modifier = Modifier.size(19.dp)
                 )
@@ -165,7 +165,7 @@ fun ChatBubble(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = "E-KALINGA AI",
+                                    text = "E-KALINGA Chatbot",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color(0xFF176653)

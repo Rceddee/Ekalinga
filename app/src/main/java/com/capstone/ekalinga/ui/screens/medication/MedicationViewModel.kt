@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -115,6 +116,10 @@ class MedicationViewModel @Inject constructor(
                             _unreadNotificationsCount.value = count
                         }
                     }
+                } else {
+                    medicationJob?.cancel()
+                    _medications.value = emptyList()
+                    _takenDoseIds.value = emptySet()
                 }
             }
         }
@@ -144,9 +149,16 @@ class MedicationViewModel @Inject constructor(
                         timeZoneId = it.firstOrNull()?.timeZoneId
                             ?: java.util.TimeZone.getDefault().id
                     )
-                ).collectLatest { takenIds ->
-                    _takenDoseIds.value = takenIds
-                }
+                )
+                    .catch { error ->
+                        if (error is CancellationException) throw error
+                        Log.e("MedicationVM", "Live dose sync stopped for $uid", error)
+                        _doseError.value =
+                            "Dose status could not be refreshed. Check your connection and permissions."
+                    }
+                    .collectLatest { takenIds ->
+                        _takenDoseIds.value = takenIds
+                    }
             }
         }
     }

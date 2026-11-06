@@ -230,8 +230,8 @@ class FamilyInviteRepository @Inject constructor(
         private const val INVITES = "familyInvites"
         private const val FAMILY_MEMBERS = "familyMembers"
         private const val FAMILY_SUMMARIES = "familySummaries"
-        private const val INVITE_TTL_MILLIS = 15 * 60 * 1000L
-        private const val INVITE_CODE_LENGTH = 20
+        private const val INVITE_TTL_MILLIS = 2 * 60 * 1000L
+        private const val INVITE_CODE_LENGTH = 10
         private const val CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
         private val random = SecureRandom()
     }

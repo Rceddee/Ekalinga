@@ -40,6 +40,19 @@ class OcrParserTest {
     }
 
     @Test
+    fun `parsePrescription extracts quantity only when it is written`() {
+        val result = OcrParser.parsePrescription(
+            "Losartan 50mg\nDispense 30"
+        )
+
+        assertEquals("30", result.medications.single().quantity)
+        assertEquals(
+            "",
+            OcrParser.parsePrescription("Losartan 50mg").medications.single().quantity
+        )
+    }
+
+    @Test
     fun `parsePrescription keeps explicit dose without inventing schedule`() {
         val result = OcrParser.parsePrescription("Losartan 50mg")
 
@@ -79,6 +92,15 @@ class OcrParserTest {
         val med = result.medications.first()
         assertTrue(med.frequency.startsWith("3 Times Daily"))
         assertTrue(med.recommendedTimes.isEmpty())
+    }
+
+    @Test
+    fun `parsePrescription recognizes common bd and tds shorthand`() {
+        val bdResult = OcrParser.parsePrescription("Amlodipine 5mg\n1 tablet bd")
+        val tdsResult = OcrParser.parsePrescription("Paracetamol 500mg\n1 tab t.d.s")
+
+        assertTrue(bdResult.medications.first().frequency.startsWith("Twice Daily"))
+        assertTrue(tdsResult.medications.first().frequency.startsWith("3 Times Daily"))
     }
 
     @Test

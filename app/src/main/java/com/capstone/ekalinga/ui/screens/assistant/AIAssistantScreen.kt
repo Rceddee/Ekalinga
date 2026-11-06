@@ -146,7 +146,7 @@ fun AIAssistantScreen(
         ) {
             // 1. Standardized E-KALINGA Header with Live Beacon
             EkaligaHeader(
-                title = "AI Health Assistant",
+                title = "E-KALINGA Chatbot",
                 subtitle = "E-KALINGA",
                 userInitials = userInitials,
                 unreadNotifications = unreadCount,
@@ -519,7 +519,7 @@ private fun WelcomeHeroCard(
                         color = Color(0xFF172722)
                     )
                     Text(
-                        text = "Your 24/7 Clinical AI Health Companion",
+                        text = "Your 24/7 E-KALINGA Chatbot companion",
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF176653)
@@ -618,7 +618,7 @@ private fun ThinkingIndicator() {
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = "Consulting Clinical AI...",
+                    text = "Consulting E-KALINGA Chatbot...",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = Color(0xFF004D40).copy(alpha = pulseAlpha)

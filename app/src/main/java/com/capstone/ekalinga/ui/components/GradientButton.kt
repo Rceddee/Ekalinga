@@ -27,18 +27,18 @@ fun GradientButton(
     enabled: Boolean = true
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        shadowElevation = 0.dp,
+        shape = RoundedCornerShape(18.dp),
+        shadowElevation = 2.dp,
         color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
         modifier = modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(60.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(56.dp)
-                .clip(RoundedCornerShape(16.dp))
+                .height(60.dp)
+                .clip(RoundedCornerShape(18.dp))
                 .clickable(
                     enabled = enabled,
                     interactionSource = remember { MutableInteractionSource() },
@@ -49,7 +49,7 @@ fun GradientButton(
             Text(
                 text = text,
                 color = if (enabled) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 16.sp,
+                fontSize = 17.sp,
                 fontWeight = FontWeight.Bold
             )
         }
